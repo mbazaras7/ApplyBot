@@ -36,6 +36,48 @@ jobs:
       - name: Test
         run: uv run pytest
 
+      - name: The frontend's copy of the API description is up to date
+        # If this fails: run `uv run python scripts/export_openapi.py`, then
+        # `npm run gen:api` in frontend/, and commit both files.
+        run: |
+          uv run python scripts/export_openapi.py
+          git diff --exit-code frontend/openapi.json
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: The TypeScript types match the API description
+        run: |
+          npm run gen:api
+          git diff --exit-code src/api/schema.d.ts
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
   # Slower check: build the Docker image and compile LaTeX inside it. Runs only on pull
   # requests into master, so every push still gets fast feedback from the job above.
   docker:
