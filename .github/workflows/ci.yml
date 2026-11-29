@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  checks:
+  backend:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -79,7 +79,7 @@ jobs:
         run: npm run build
 
   # Slower check: build the Docker image and compile LaTeX inside it. Runs only on pull
-  # requests into master, so every push still gets fast feedback from the job above.
+  # requests into master, so every push still gets fast feedback from the jobs above.
   docker:
     if: github.event_name == 'pull_request' && github.base_ref == 'master'
     runs-on: ubuntu-latest
