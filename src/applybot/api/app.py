@@ -253,7 +253,10 @@ def create_app(
             200: PDF,
             404: ERROR,
             409: ERROR,
-            422: {"model": PreviewFailure},
+            422: {
+                "model": PreviewFailure,
+                "description": "The edits have problems, or the CV didn't compile.",
+            },
             503: ERROR,
         },
     )
