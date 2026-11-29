@@ -16,6 +16,7 @@ from applybot.review.diff import ReviewRequest
 from applybot.review.editor import EditFileError
 from applybot.storage.history import HistoryStore
 from applybot.storage.models import Run, RunStatus
+from applybot.storage.profile import ProfileStore
 from applybot.tools.analyse import JobAnalysis
 from applybot.tools.extract_job import JobPosting
 from applybot.tools.generate_edits import Edit, EditError, EditPlan
@@ -239,13 +240,15 @@ def test_tailor_rejects_no_job_source(cv_file: Path) -> None:
 
 def add_run(data_dir: Path, **fields: Any) -> int:
     store = HistoryStore(data_dir / "applybot.db")
+    cv = ProfileStore(store.engine).save_cv("cv", "main.tex")
+    assert cv.id is not None
     when = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
     run = Run(
         thread_id=str(len(store.list_runs())),
         created_at=when,
         updated_at=when,
         run_dir="runs/x",
-        base_cv_tex="",
+        cv_id=cv.id,
         job_json="{}",
         analysis_json="{}",
         **fields,

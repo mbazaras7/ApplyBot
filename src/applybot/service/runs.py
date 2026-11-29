@@ -37,6 +37,7 @@ from applybot.review.diff import ReviewRequest
 from applybot.storage.history import HistoryStore
 from applybot.storage.models import Run, RunStatus
 from applybot.storage.paths import CHECKPOINT_DB, HISTORY_DB
+from applybot.storage.profile import ProfileStore
 from applybot.tools.cv_index import Embedder, FastEmbedder
 from applybot.tools.generate_edits import EditPlan, apply_edits
 from applybot.tools.validate import (
@@ -56,6 +57,7 @@ class RunInputs(BaseModel):
     """Everything a run starts from, as text. Exactly one of job_source / job_text."""
 
     cv_tex: str
+    cv_filename: str = "main.tex"
     facts: str = ""
     custom_prompt: str = ""
     job_source: str | None = None  # a URL (or, from the CLI, a file path or "-")
@@ -102,12 +104,14 @@ def submit_run(
         raise ValueError("Pass exactly one of job_source or job_text.")
     created = (now or datetime.now()).astimezone()  # local time, with its timezone
     thread_id = str(uuid.uuid4())  # the checkpointer keeps one saved state per thread
+    cv = ProfileStore(store.engine).save_cv(inputs.cv_tex, inputs.cv_filename)  # stored once
+    assert cv.id is not None
     run_id = store.create_run(
         Run(
             thread_id=thread_id,
             created_at=created,
             updated_at=datetime.now(UTC),
-            base_cv_tex=inputs.cv_tex,
+            cv_id=cv.id,
             facts_md=inputs.facts,
             custom_prompt=inputs.custom_prompt,
         )

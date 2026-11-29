@@ -12,6 +12,7 @@ from applybot.pipeline import run_tailor
 from applybot.storage.history import HistoryStore
 from applybot.storage.models import Run, RunStatus
 from applybot.storage.paths import data_dir
+from applybot.storage.profile import ProfileStore
 from applybot.tools.fetch_job import FetchError
 
 SAMPLE = Path(__file__).parent / "fixtures" / "sample_cv.tex"
@@ -117,6 +118,8 @@ def test_run_is_recorded_in_history(tmp_path: Path, data_dir: Path) -> None:
 
     store = HistoryStore(data_dir / "applybot.db")
     run = store.get_run(result.run_id)
+    assert run is not None
+    cv = ProfileStore(store.engine).get_cv(run.cv_id)
     store.close()
     assert run is not None
     assert run.status == RunStatus.completed
@@ -124,7 +127,8 @@ def test_run_is_recorded_in_history(tmp_path: Path, data_dir: Path) -> None:
     assert (run.company, run.title, run.fit_score) == ("Initech Ltd", "Backend Engineer", 64)
     assert run.run_dir == str(result.run_dir)
     # The database holds the same files as the run folder.
-    assert run.base_cv_tex.encode("utf-8") == SAMPLE.read_bytes()
+    assert cv is not None and cv.filename == "sample_cv.tex"
+    assert cv.tex.encode("utf-8") == SAMPLE.read_bytes()
     for column, name in [
         (run.job_json, "job.json"), (run.edits_json, "edits.json"),
         (run.validation_json, "validation.json"), (run.review_json, "review.json"),
