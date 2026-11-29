@@ -1150,7 +1150,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description Unprocessable Content */
+            /** @description The edits have problems, or the CV didn't compile. */
             422: {
                 headers: {
                     [name: string]: unknown;

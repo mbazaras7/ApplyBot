@@ -1582,7 +1582,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "The edits have problems, or the CV didn't compile."
           },
           "503": {
             "content": {
