@@ -37,3 +37,6 @@ CLAUDE.md
 docs/*
 !docs/ARCHITECTURE.md
 .vibe-wise
+# Frontend (10B): dependencies and build output
+frontend/node_modules/
+frontend/dist/
