@@ -142,8 +142,11 @@ def test_bad_cv(client: TestClient, tex: bytes, message: str) -> None:
     assert message in response.json()["detail"]
 
 
-def test_missing_cv_is_a_validation_error(client: TestClient) -> None:
-    assert client.post("/runs", data={"job_text": "Backend job"}).status_code == 422
+def test_no_cv_anywhere(client: TestClient) -> None:
+    """No CV in the request and none saved in the profile."""
+    response = client.post("/runs", data={"job_text": "Backend job"})
+    assert response.status_code == 400
+    assert "upload one to your profile" in response.json()["detail"]
 
 
 def test_unknown_run(client: TestClient) -> None:
