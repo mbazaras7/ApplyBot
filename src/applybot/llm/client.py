@@ -76,13 +76,15 @@ class AnthropicClient:
         model: str | None = None,
         max_retries: int = DEFAULT_MAX_RETRIES,
         max_tokens: int = DEFAULT_MAX_TOKENS,
+        api_key: str | None = None,
     ) -> None:
         load_dotenv()  # read .env if present; real environment variables win
         resolved_model = model or os.environ.get("ANTHROPIC_MODEL")
         if not resolved_model:
             raise LLMConfigError("Set ANTHROPIC_MODEL in your environment or .env file.")
         self.model = resolved_model
-        self.sdk = sdk or anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
+        # Without api_key, the SDK reads ANTHROPIC_API_KEY itself.
+        self.sdk = sdk or anthropic.Anthropic(api_key=api_key)
         self.max_retries = max_retries
         self.max_tokens = max_tokens
 
