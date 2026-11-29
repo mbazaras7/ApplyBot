@@ -48,13 +48,14 @@ def test_run_writes_artifacts(tmp_path: Path) -> None:
     assert result.original is None and result.tailored is None
 
 
-def test_facts_reach_validation(tmp_path: Path) -> None:
+def test_facts_reach_the_model_and_validation(tmp_path: Path) -> None:
     facts = tmp_path / "facts.md"
     facts.write_text("I also know Rust.", encoding="utf-8")
     rust_edit = {**GOOD_ACME, "new_text": GOOD_ACME["new_text"].replace("Redis-backed", "Rust")}
+    llm = ScriptedLLM([[rust_edit]])
     result = run_tailor(
         SAMPLE,
-        ScriptedLLM([[rust_edit]]),
+        llm,
         ScriptedReviewer([approve]),
         job_text="A job",
         facts_path=facts,
@@ -64,6 +65,8 @@ def test_facts_reach_validation(tmp_path: Path) -> None:
         embedder=FakeEmbedder(),
     )
     assert result.validation.attempts == 1  # "Rust" is allowed because facts.md has it
+    assert "I also know Rust." in llm.tool_loops[0]["user"]  # the analysis sees the facts
+    assert "I also know Rust." in llm.edit_prompts[0]  # and so does edit writing
 
 
 def test_unknown_company_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

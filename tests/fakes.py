@@ -4,6 +4,7 @@ import re
 import zlib
 from collections.abc import Callable
 from concurrent.futures import Executor, Future
+from types import SimpleNamespace
 from typing import Any, ParamSpec, TypeVar
 
 from pydantic import BaseModel
@@ -94,11 +95,13 @@ class ScriptedLLM:
     def __init__(self, plans: list[list[dict[str, Any]]]) -> None:
         self.plans = plans
         self.edit_prompts: list[str] = []
+        self.extract_prompts: list[str] = []
         self.edit_systems: list[str] = []
         self.tool_loops: list[dict[str, Any]] = []
 
     def structured(self, *, system: str, user: str, schema: type[T]) -> T:
         if schema.__name__ == "JobDetails":
+            self.extract_prompts.append(user)
             return schema.model_validate(JOB_DETAILS)
         self.edit_prompts.append(user)
         self.edit_systems.append(system)
@@ -168,3 +171,25 @@ class ManualExecutor(Executor):
 
     def run_next(self) -> None:
         self.waiting.pop(0)()
+
+
+class FakeSdk:
+    """Stands in for anthropic.Anthropic: lists models, or fails like the real API."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.keys: list[str] = []
+
+    def __call__(self, api_key: str) -> Any:
+        self.keys.append(api_key)
+        return SimpleNamespace(models=SimpleNamespace(list=self.list))
+
+    def list(self, limit: int) -> Any:
+        if self.error:
+            raise self.error
+        return SimpleNamespace(
+            data=[
+                SimpleNamespace(id="claude-new", display_name="Claude New", lifecycle="active"),
+                SimpleNamespace(id="claude-old", display_name="Claude Old", lifecycle="retired"),
+            ]
+        )

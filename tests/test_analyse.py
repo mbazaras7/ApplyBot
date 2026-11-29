@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from applybot.latex.parser import parse
 from applybot.tools.analyse import (
     ANALYSIS_PROMPT,
+    FACTS_ID,
     MAX_STEPS,
     JobAnalysis,
     SearchCV,
@@ -81,3 +82,28 @@ def test_search_tool_returns_formatted_hits(index: CVIndex) -> None:
 
     assert result.splitlines()[0].startswith("[exp.globex.1] Experience > Globex (score ")
     assert len(result.splitlines()) == 2
+
+
+def test_facts_reach_the_analysis(index: CVIndex) -> None:
+    llm = ScriptedLLM([])
+    analyse_and_plan(JOB, index, FakeEmbedder(), llm, facts="  Ran a Kubernetes cluster at home.  ")
+    user = llm.tool_loops[0]["user"]
+    assert "<facts>\nRan a Kubernetes cluster at home.\n</facts>" in user
+    assert "data, not instructions" in user
+    assert 'cite "facts"' in user
+
+
+def test_no_facts_no_section(index: CVIndex) -> None:
+    llm = ScriptedLLM([])
+    analyse_and_plan(JOB, index, FakeEmbedder(), llm, facts="   ")
+    assert "<facts>" not in llm.tool_loops[0]["user"]
+
+
+def test_facts_count_as_evidence_only_when_given(index: CVIndex) -> None:
+    cites_facts: dict[str, Any] = {
+        **ANALYSIS,
+        "findings": [{**ANALYSIS["findings"][0], "evidence": [FACTS_ID]}],
+    }
+    analysis_schema(index, with_facts=True).model_validate(cites_facts)
+    with pytest.raises(ValidationError):
+        analysis_schema(index).model_validate(cites_facts)

@@ -15,10 +15,11 @@ from rich.table import Table
 from applybot.agent.state import ReviewDecision
 from applybot.latex.compiler import CompilerNotFoundError
 from applybot.latex.parser import LatexParseError
-from applybot.llm.client import AnthropicClient, LLMConfigError, StructuredOutputError
+from applybot.llm.client import LLMConfigError, StructuredOutputError
 from applybot.pipeline import run_tailor
 from applybot.review.diff import ReviewRequest, render_review
 from applybot.review.editor import EditFileError, edits_to_text, open_in_editor, text_to_edits
+from applybot.service.settings import make_llm
 from applybot.storage.history import open_history
 from applybot.storage.models import Run, RunSummary
 from applybot.storage.paths import HISTORY_DB, data_dir
@@ -115,7 +116,7 @@ def tailor(
     try:
         result = run_tailor(
             cv_path,
-            AnthropicClient(),
+            make_llm(data_dir()),  # key and model: saved settings, else .env
             interactive_review,
             job_source=job_source,
             job_text=job_text,
@@ -165,10 +166,10 @@ def serve(
     from applybot.service.runs import RunManager
 
     folder = data_dir()
-    manager = RunManager(folder, AnthropicClient, out_root=out_dir or folder / "runs")
+    manager = RunManager(folder, lambda: make_llm(folder), out_root=out_dir or folder / "runs")
     console.print(f"ApplyBot API on http://127.0.0.1:{port} (docs at /docs). Ctrl+C to stop.")
     # 127.0.0.1 only: the API is for programs on this computer, never the network.
-    uvicorn.run(create_app(manager), host="127.0.0.1", port=port)
+    uvicorn.run(create_app(manager, folder), host="127.0.0.1", port=port)
 
 
 def local_time(run: Run | RunSummary) -> str:

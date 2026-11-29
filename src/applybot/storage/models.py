@@ -5,6 +5,17 @@ from enum import StrEnum
 
 from sqlmodel import Field, SQLModel
 
+# Predictable names for indexes and constraints. Alembic needs a constraint's name to
+# change or drop it later, and SQLite's batch mode rebuilds tables by name, so naming
+# them now (before the first foreign key or unique constraint) avoids painful migrations.
+SQLModel.metadata.naming_convention = {
+    "ix": "ix_%(column_0_label)s",  # SQLModel's default, so existing index names stay
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
 
 class RunStatus(StrEnum):
     queued = "queued"  # submitted, waiting for the worker
