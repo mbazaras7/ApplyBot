@@ -56,7 +56,7 @@ def fake_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[dict[str, 
             tailored=None,
         )
 
-    monkeypatch.setattr(cli, "AnthropicClient", lambda: object())
+    monkeypatch.setattr(cli, "make_llm", lambda folder: object())
     monkeypatch.setattr(cli, "run_tailor", run_tailor)
     return calls
 
@@ -210,7 +210,7 @@ def test_tailor_reports_expected_errors(cv_file: Path, monkeypatch: pytest.Monke
     def failing_run(*args: Any, **kwargs: Any) -> RunResult:
         raise EditError("Edit plan rejected:\nexp.nope.1: unknown block ID")
 
-    monkeypatch.setattr(cli, "AnthropicClient", lambda: object())
+    monkeypatch.setattr(cli, "make_llm", lambda folder: object())
     monkeypatch.setattr(cli, "run_tailor", failing_run)
 
     result = runner.invoke(app, ["tailor", str(cv_file), "--job-text", "x"])

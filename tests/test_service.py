@@ -1,5 +1,7 @@
 """RunManager: runs moving through the background worker, review over calls, restarts."""
 
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -14,7 +16,13 @@ from fakes import (
 
 from applybot.agent.state import ReviewDecision
 from applybot.llm.client import LLMClient, LLMConfigError
-from applybot.service.runs import RunInputs, RunManager, RunNotFoundError, RunStateError
+from applybot.service.runs import (
+    PreviewError,
+    RunInputs,
+    RunManager,
+    RunNotFoundError,
+    RunStateError,
+)
 from applybot.storage.models import RunStatus
 from applybot.tools.generate_edits import Edit, EditPlan
 
@@ -156,4 +164,54 @@ def test_unfinished_work_is_failed_on_restart(tmp_path: Path) -> None:
     run = after.get(queued)
     assert run.status == RunStatus.failed
     assert run.error == "ApplyBot was closed while this run was in progress."
+    after.close()
+
+
+HAS_COMPILER = bool(shutil.which("tectonic") or shutil.which("latexmk"))
+REQUIRE_LATEX = os.environ.get("REQUIRE_LATEX") == "1"
+needs_latex = pytest.mark.skipif(
+    not HAS_COMPILER and not REQUIRE_LATEX, reason="no LaTeX compiler installed"
+)
+
+
+def awaiting(tmp_path: Path) -> tuple[RunManager, int]:
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME]]))
+    return manager, manager.submit(INPUTS)
+
+
+@needs_latex
+def test_preview_compiles_without_changing_the_run(tmp_path: Path) -> None:
+    manager, run_id = awaiting(tmp_path)
+    own = {**GOOD_ACME, "new_text": GOOD_ACME["new_text"].replace("Redis-backed", "Rust")}
+    pdf = manager.preview(run_id, EditPlan(edits=[Edit.model_validate(own)]))
+    assert pdf.startswith(b"%PDF")  # a new skill in your own edit doesn't stop a preview
+    assert manager.get(run_id).status == RunStatus.awaiting_review
+    assert manager.review(run_id).plan.edits[0].new_text == GOOD_ACME["new_text"]  # unchanged
+    manager.close()
+
+
+def test_preview_stops_on_structural_problems(tmp_path: Path) -> None:
+    manager, run_id = awaiting(tmp_path)
+    broken = {**GOOD_ACME, "new_text": GOOD_ACME["new_text"] + "}"}
+    with pytest.raises(PreviewError) as error:
+        manager.preview(run_id, EditPlan(edits=[Edit.model_validate(broken)]))
+    assert [p.rule for p in error.value.problems] == ["braces"]
+    manager.close()
+
+
+def test_review_and_preview_need_no_llm(tmp_path: Path) -> None:
+    """Reading a paused run works even when no API key or model is configured."""
+    before, run_id = awaiting(tmp_path)
+    before.close()
+
+    def no_key() -> LLMClient:
+        raise LLMConfigError("No Anthropic API key.")
+
+    after = RunManager(
+        tmp_path / "data", no_key, out_root=tmp_path / "runs", executor=InlineExecutor()
+    )
+    assert after.review(run_id).plan.edits[0].block_id == GOOD_ACME["block_id"]
+    with pytest.raises(PreviewError):  # gets as far as validating, with no LLM involved
+        broken = {**GOOD_ACME, "new_text": "{"}
+        after.preview(run_id, EditPlan(edits=[Edit.model_validate(broken)]))
     after.close()

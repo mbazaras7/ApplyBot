@@ -2,9 +2,23 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
+from applybot.service.settings import KeySource
 from applybot.storage.models import Run, RunStatus
+from applybot.tools.validate import Problem
+
+
+class ErrorDetail(BaseModel):
+    """Every error response: {"detail": "what went wrong"}."""
+
+    detail: str
+
+
+class PreviewFailure(ErrorDetail):
+    """A preview that failed: the problems with the edits (empty if it didn't compile)."""
+
+    problems: list[Problem]
 
 
 class RunCreated(BaseModel):
@@ -53,3 +67,23 @@ class RunDetail(BaseModel):
             has_pdf=run.tailored_pdf is not None,
             has_report=run.report_md is not None,
         )
+
+
+class SettingsView(BaseModel):
+    """The settings as the app sees them. Says whether a key is set, never what it is."""
+
+    model: str | None
+    api_key_set: bool
+    api_key_source: KeySource | None  # "keychain", "environment", or None
+
+
+class SettingsUpdate(BaseModel):
+    """PUT /settings: only the fields given are changed."""
+
+    model: str | None = None
+    # SecretStr: prints as '**********' in logs, errors and reprs, so the key can't leak.
+    api_key: SecretStr | None = None
+
+
+class KeyDeleted(BaseModel):
+    deleted: bool

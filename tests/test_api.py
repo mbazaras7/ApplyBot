@@ -1,17 +1,44 @@
 """The HTTP API, called through FastAPI's test client (no server, no network)."""
 
+import os
+import shutil
+import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
+import anthropic
+import httpx2
 import pytest
-from fakes import GOOD_ACME, FakeEmbedder, InlineExecutor, ScriptedLLM
+from fakes import GOOD_ACME, FakeEmbedder, FakeSdk, InlineExecutor, ScriptedLLM
 from fastapi.testclient import TestClient
 
+from applybot.api import app as api_app
 from applybot.api.app import create_app
+from applybot.latex.compiler import CompilerNotFoundError
+from applybot.service import runs, settings
+from applybot.service.keychain import KeychainError
 from applybot.service.runs import RunManager
 
 SAMPLE = Path(__file__).parent / "fixtures" / "sample_cv.tex"
 JOB_PDF = Path(__file__).parent / "fixtures" / "Job_description_SEGrad_VHI.pdf"
+
+
+@pytest.fixture(autouse=True)
+def keychain(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """A fake keychain and no real .env, so no test sees or changes your real key."""
+    stored: dict[str, str] = {}
+
+    def delete() -> bool:
+        return stored.pop("key", None) is not None
+
+    monkeypatch.setattr(settings, "load_dotenv", lambda: None)
+    monkeypatch.setattr(settings, "load_api_key", lambda: stored.get("key"))
+    monkeypatch.setattr(api_app, "save_api_key", lambda key: stored.update(key=key))
+    monkeypatch.setattr(api_app, "delete_api_key", delete)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    return stored
 
 
 @pytest.fixture
@@ -24,7 +51,8 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         embedder=FakeEmbedder(),
         executor=InlineExecutor(),  # the run reaches review before POST /runs returns
     )
-    with TestClient(create_app(manager)) as test_client:  # `with` runs startup/shutdown
+    # `with` runs the app's startup and shutdown.
+    with TestClient(create_app(manager, tmp_path / "data", FakeSdk())) as test_client:
         yield test_client
 
 
@@ -152,3 +180,227 @@ def test_hand_edit_over_http(client: TestClient) -> None:
     assert review["can_approve"] is True  # a new skill in your own edit only warns
     [problem] = [p for p in review["entries"][0]["problems"] if p["rule"] == "new_skill"]
     assert problem["severity"] == "warning"
+
+
+HAS_COMPILER = bool(shutil.which("tectonic") or shutil.which("latexmk"))
+REQUIRE_LATEX = os.environ.get("REQUIRE_LATEX") == "1"
+
+
+def wait_for(client: TestClient, run_id: int, status: str, timeout: float = 60) -> dict[str, Any]:
+    """Poll GET /runs/{id} the way the app will, until the run reaches `status`."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        run: dict[str, Any] = client.get(f"/runs/{run_id}").json()
+        if run["status"] == status:
+            return run
+        assert run["status"] in ("queued", "running", "awaiting_review"), run
+        time.sleep(0.05)
+    raise AssertionError(f"run {run_id} never reached {status}")
+
+
+def real_worker_client(tmp_path: Path, compile_pdf: bool) -> TestClient:
+    manager = RunManager(
+        tmp_path / "data",
+        lambda: ScriptedLLM([[GOOD_ACME]]),
+        out_root=tmp_path / "runs",
+        compile_pdf=compile_pdf,
+        embedder=FakeEmbedder(),
+    )  # no executor given: the real background thread, as in `applybot serve`
+    return TestClient(create_app(manager, tmp_path / "data", FakeSdk()))
+
+
+def test_real_background_worker(tmp_path: Path) -> None:
+    """Requests read the database while the worker thread writes to it."""
+    with real_worker_client(tmp_path, compile_pdf=False) as client:
+        run_id = start(client)
+        wait_for(client, run_id, "awaiting_review")
+        client.post(f"/runs/{run_id}/decision", json={"action": "approve"})
+        run = wait_for(client, run_id, "completed")
+        assert run["has_report"] is True
+
+
+@pytest.mark.skipif(not HAS_COMPILER and not REQUIRE_LATEX, reason="no LaTeX compiler installed")
+def test_pdf_download(tmp_path: Path) -> None:
+    with real_worker_client(tmp_path, compile_pdf=True) as client:
+        run_id = start(client)
+        wait_for(client, run_id, "awaiting_review", timeout=180)
+        client.post(f"/runs/{run_id}/decision", json={"action": "approve"})
+        run = wait_for(client, run_id, "completed", timeout=180)
+        assert run["has_pdf"] is True and run["tailored_pages"] == 1
+
+        response = client.get(f"/runs/{run_id}/pdf")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content.startswith(b"%PDF")
+
+
+# --- Settings ----------------------------------------------------------------------------
+
+KEY = "sk-ant-test-0123456789"
+
+
+def test_settings_start_empty(client: TestClient) -> None:
+    assert client.get("/settings").json() == {
+        "model": None, "api_key_set": False, "api_key_source": None,
+    }  # fmt: skip
+
+
+def test_save_key_and_model(client: TestClient, keychain: dict[str, str]) -> None:
+    response = client.put("/settings", json={"api_key": KEY, "model": "claude-new"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "model": "claude-new", "api_key_set": True, "api_key_source": "keychain",
+    }  # fmt: skip
+    assert keychain == {"key": KEY}
+    assert client.get("/settings").json()["model"] == "claude-new"
+
+
+def test_the_key_never_comes_back(client: TestClient) -> None:
+    responses = [
+        client.put("/settings", json={"api_key": KEY}),
+        client.get("/settings"),
+        client.get("/settings/models"),
+        client.put("/settings", json={"api_key": ""}),  # an error response too
+    ]
+    for response in responses:
+        assert KEY not in response.text
+
+
+def test_rejected_key_is_not_saved(tmp_path: Path, keychain: dict[str, str]) -> None:
+    rejection = anthropic.AuthenticationError(
+        "invalid x-api-key",
+        response=httpx2.Response(401, request=httpx2.Request("GET", "https://x.test")),
+        body=None,
+    )
+    manager = RunManager(tmp_path / "data", lambda: ScriptedLLM([]), executor=InlineExecutor())
+    with TestClient(create_app(manager, tmp_path / "data", FakeSdk(rejection))) as client:
+        response = client.put("/settings", json={"api_key": "sk-wrong"})
+    assert response.status_code == 400
+    assert "rejected" in response.json()["detail"]
+    assert keychain == {}
+
+
+def test_unreachable_anthropic_is_503(tmp_path: Path, keychain: dict[str, str]) -> None:
+    error = anthropic.APIConnectionError(request=httpx2.Request("GET", "https://x.test"))
+    manager = RunManager(tmp_path / "data", lambda: ScriptedLLM([]), executor=InlineExecutor())
+    with TestClient(create_app(manager, tmp_path / "data", FakeSdk(error))) as client:
+        assert client.put("/settings", json={"api_key": KEY}).status_code == 503
+    assert keychain == {}
+
+
+def test_no_keychain_is_503(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_keychain(key: str) -> None:
+        raise KeychainError("This computer has no keychain to store the key in.")
+
+    monkeypatch.setattr(api_app, "save_api_key", no_keychain)
+    response = client.put("/settings", json={"api_key": KEY})
+    assert response.status_code == 503
+    assert "no keychain" in response.json()["detail"]
+
+
+def test_key_from_environment_is_reported(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+    assert client.get("/settings").json()["api_key_source"] == "environment"
+
+
+def test_delete_key(client: TestClient) -> None:
+    client.put("/settings", json={"api_key": KEY})
+    assert client.delete("/settings/api-key").json() == {"deleted": True}
+    assert client.delete("/settings/api-key").json() == {"deleted": False}
+    assert client.get("/settings").json()["api_key_set"] is False
+
+
+def test_models_list(client: TestClient) -> None:
+    assert client.get("/settings/models").status_code == 400  # no key yet
+    client.put("/settings", json={"api_key": KEY})
+    assert client.get("/settings/models").json() == [
+        {"id": "claude-new", "display_name": "Claude New"}
+    ]
+
+
+def test_clearing_the_model(client: TestClient) -> None:
+    client.put("/settings", json={"model": "claude-new"})
+    assert client.put("/settings", json={"model": ""}).json()["model"] is None
+
+
+# --- Preview -----------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not HAS_COMPILER and not REQUIRE_LATEX, reason="no LaTeX compiler installed")
+def test_preview_returns_a_pdf(client: TestClient) -> None:
+    run_id = start(client)
+    response = client.post(f"/runs/{run_id}/preview", json={"edits": [GOOD_ACME]})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.content.startswith(b"%PDF")
+    assert client.get(f"/runs/{run_id}").json()["status"] == "awaiting_review"
+
+
+def test_preview_reports_problems(client: TestClient) -> None:
+    run_id = start(client)
+    broken = {**GOOD_ACME, "new_text": GOOD_ACME["new_text"] + "}"}
+    response = client.post(f"/runs/{run_id}/preview", json={"edits": [broken]})
+    assert response.status_code == 422
+    body = response.json()
+    assert body["detail"] == "The edits have errors."
+    assert [p["rule"] for p in body["problems"]] == ["braces"]
+
+
+def test_preview_only_while_waiting_for_review(client: TestClient) -> None:
+    run_id = start(client)
+    client.post(f"/runs/{run_id}/decision", json={"action": "approve"})
+    assert client.post(f"/runs/{run_id}/preview", json={"edits": []}).status_code == 409
+
+
+def test_preview_without_a_compiler(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(path: Path) -> None:
+        raise CompilerNotFoundError("Install Tectonic to compile LaTeX.")
+
+    monkeypatch.setattr(runs, "compile_tex", missing)
+    run_id = start(client)
+    response = client.post(f"/runs/{run_id}/preview", json={"edits": [GOOD_ACME]})
+    assert response.status_code == 503
+    assert "Tectonic" in response.json()["detail"]
+
+
+# --- CORS and docs -----------------------------------------------------------------------
+
+
+def preflight(client: TestClient, origin: str) -> httpx2.Response:
+    """What a browser sends before letting a web page call the API."""
+    headers = {"Origin": origin, "Access-Control-Request-Method": "POST"}
+    return client.options("/runs", headers=headers)
+
+
+def test_cors_allows_the_frontend(client: TestClient) -> None:
+    response = preflight(client, "http://localhost:5173")
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    on_get = client.get("/health", headers={"Origin": "http://localhost:5173"})
+    assert on_get.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_cors_blocks_other_websites(client: TestClient) -> None:
+    response = preflight(client, "https://evil.example")
+    assert response.status_code == 400
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_cors_origins_are_configurable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APPLYBOT_CORS_ORIGINS", "http://tauri.localhost, http://localhost:1420")
+    manager = RunManager(tmp_path / "data", lambda: ScriptedLLM([]), executor=InlineExecutor())
+    with TestClient(create_app(manager, tmp_path / "data", FakeSdk())) as client:
+        assert preflight(client, "http://localhost:1420").status_code == 200
+        assert preflight(client, "http://localhost:5173").status_code == 400
+
+
+def test_every_route_is_documented(client: TestClient) -> None:
+    paths = client.get("/openapi.json").json()["paths"]
+    for path, methods in paths.items():
+        for method, operation in methods.items():
+            assert operation.get("summary") and operation.get("tags"), f"{method} {path}"
+    preview = paths["/runs/{run_id}/preview"]["post"]["responses"]
+    assert {"200", "409", "422", "503"} <= preview.keys()
+    assert "application/pdf" in preview["200"]["content"]

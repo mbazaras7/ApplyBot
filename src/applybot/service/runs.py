@@ -11,13 +11,14 @@ waiting for review can be picked up again after a restart.
 """
 
 import logging
+import tempfile
 import uuid
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from langgraph.types import Command
 from pydantic import BaseModel
@@ -30,14 +31,25 @@ from applybot.agent.graph import (
     start_timestamp,
 )
 from applybot.agent.state import ReviewDecision, TailorState
-from applybot.llm.client import LLMClient
+from applybot.latex.compiler import compile_tex
+from applybot.llm.client import LLMClient, Tool
 from applybot.review.diff import ReviewRequest
 from applybot.storage.history import HistoryStore
 from applybot.storage.models import Run, RunStatus
 from applybot.storage.paths import CHECKPOINT_DB, HISTORY_DB
 from applybot.tools.cv_index import Embedder, FastEmbedder
+from applybot.tools.generate_edits import EditPlan, apply_edits
+from applybot.tools.validate import (
+    Problem,
+    ValidationContext,
+    errors_of,
+    first_latex_error,
+    soften,
+    validate,
+)
 
 log = logging.getLogger(__name__)
+T = TypeVar("T", bound=BaseModel)
 
 
 class RunInputs(BaseModel):
@@ -56,6 +68,26 @@ class RunNotFoundError(LookupError):
 
 class RunStateError(RuntimeError):
     """The run isn't in a state that allows this (e.g. a decision while it's running)."""
+
+
+class PreviewError(ValueError):
+    """The previewed edits have errors, or the CV didn't compile."""
+
+    def __init__(self, message: str, problems: list[Problem]) -> None:
+        super().__init__(message)
+        self.problems = problems
+
+
+class ReadOnlyLLM:
+    """Stands in for the LLM when a graph is built only to read a saved state."""
+
+    def structured(self, *, system: str, user: str, schema: type[T]) -> T:
+        raise RuntimeError("This graph only reads saved state.")
+
+    def tool_loop(
+        self, *, system: str, user: str, tools: list[Tool], schema: type[T], max_steps: int
+    ) -> T:
+        raise RuntimeError("This graph only reads saved state.")
 
 
 def graph_config(thread_id: str) -> dict[str, Any]:
@@ -170,15 +202,45 @@ class RunManager:
         self.executor.submit(self.work, run_id, initial["thread_id"], initial)
         return run_id
 
+    def snapshot(self, run: Run) -> Any:
+        """The run's saved state, read from the checkpoint. Needs no LLM, so it works even
+        before an API key is set."""
+        with sqlite_checkpointer(self.checkpoints) as saver:
+            graph = build_graph(ReadOnlyLLM(), False, self.embedder, checkpointer=saver)
+            return graph.get_state(graph_config(run.thread_id))
+
     def review(self, run_id: int) -> ReviewRequest:
         """The review the run is waiting on, read from its saved state."""
-        run = self.awaiting_review(run_id)
-        with sqlite_checkpointer(self.checkpoints) as saver:
-            snapshot = self.graph(saver).get_state(graph_config(run.thread_id))
+        snapshot = self.snapshot(self.awaiting_review(run_id))
         if not snapshot.interrupts:
             raise RunStateError(f"Run {run_id} has no review saved.")
         request: ReviewRequest = snapshot.interrupts[0].value
         return request
+
+    def preview(self, run_id: int, plan: EditPlan) -> bytes:
+        """Compile the CV with `plan`'s edits and return the PDF, changing nothing in the run.
+
+        For trying out hand edits on the review screen, so it applies the same rule as a
+        hand-edited plan: structural problems stop it, truthfulness ones don't.
+        """
+        state = self.snapshot(self.awaiting_review(run_id)).values
+        original = state.get("original")
+        context = ValidationContext(
+            doc=state["doc"],
+            facts=state.get("facts", ""),
+            job_text=state["job"].raw_text,
+            original_pages=original.page_count if original else None,
+        )
+        errors = errors_of(soften(validate(context, plan, None)))  # None: no compile check
+        if errors:
+            raise PreviewError("The edits have errors.", errors)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "preview.tex"
+            path.write_bytes(apply_edits(state["doc"], plan).encode("utf-8"))
+            result = compile_tex(path)
+            if not result.success or result.pdf_path is None:
+                raise PreviewError(f"The CV didn't compile: {first_latex_error(result.log)}", [])
+            return result.pdf_path.read_bytes()
 
     def decide(self, run_id: int, decision: ReviewDecision) -> None:
         """Answer the review; the run continues in the background."""
