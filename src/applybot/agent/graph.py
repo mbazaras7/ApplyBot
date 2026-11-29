@@ -195,7 +195,9 @@ class Nodes:
 
     def analyse_and_plan(self, state: TailorState) -> TailorState:
         """The tool-use loop: search the CV per requirement, then classify and score."""
-        analysis = analyse_and_plan(state["job"], state["index"], self.embedder, self.llm)
+        analysis = analyse_and_plan(
+            state["job"], state["index"], self.embedder, self.llm, facts=state.get("facts", "")
+        )
         return {"analysis": analysis}
 
     def start_run(self, state: TailorState) -> TailorState:
@@ -231,6 +233,7 @@ class Nodes:
             reviewer_comment=comment,
             analysis=state.get("analysis"),
             preferences=state.get("custom_prompt", ""),
+            facts=state.get("facts", ""),
         )
         return {
             "plan": plan,

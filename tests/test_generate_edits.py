@@ -167,3 +167,17 @@ def test_blank_preferences_leave_the_rules_alone(tex: str) -> None:
     llm = FakeLLM({"edits": []})
     generate_edits(parse(tex), JOB, llm, preferences="   ")
     assert llm.requests[0]["system"] == GENERATION_RULES
+
+
+def test_facts_reach_edit_generation(tex: str) -> None:
+    llm = FakeLLM({"edits": []})
+    generate_edits(parse(tex), JOB, llm, facts="Built a Rust CLI tool.")
+    user = llm.requests[0]["user"]
+    assert "<facts>\nBuilt a Rust CLI tool.\n</facts>" in user
+    assert user.index("</cv>") < user.index("<facts>")  # after the CV it adds to
+
+
+def test_no_facts_in_edit_generation_when_empty(tex: str) -> None:
+    llm = FakeLLM({"edits": []})
+    generate_edits(parse(tex), JOB, llm)
+    assert "<facts>" not in llm.requests[0]["user"]

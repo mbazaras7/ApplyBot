@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 from applybot.latex.models import CVDocument
 from applybot.latex.renderer import render
 from applybot.llm.client import LLMClient
-from applybot.tools.analyse import JobAnalysis
+from applybot.tools.analyse import JobAnalysis, facts_section
 from applybot.tools.extract_job import JobPosting
 
 
@@ -129,12 +129,14 @@ def generate_edits(
     reviewer_comment: str | None = None,
     analysis: JobAnalysis | None = None,
     preferences: str = "",
+    facts: str = "",
 ) -> EditPlan:
     """Ask for an EditPlan.
 
     On a retry, pass the rejected plan with either its validation `errors`, or
     `reviewer_comment` when a person rejected it (an empty comment still counts).
-    `preferences` is the user's custom prompt, added below the built-in rules.
+    `preferences` is the user's custom prompt, added below the built-in rules; `facts`
+    are their extra true facts, which edits may draw on.
     """
     requirements = job.model_dump_json(indent=2, exclude={"raw_text"})
     user = (
@@ -142,6 +144,7 @@ def generate_edits(
         f"<job_posting>\n{job.raw_text}\n</job_posting>\n\n"
         f"<cv>\n{describe_cv(doc)}\n</cv>"
     )
+    user += facts_section(facts)  # empty when there are no facts
     if analysis is not None:
         user += f"\n\n<analysis>\n{analysis.model_dump_json(indent=2)}\n</analysis>"
     if previous_plan is not None and reviewer_comment is not None:
