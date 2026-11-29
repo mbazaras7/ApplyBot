@@ -6,7 +6,8 @@ so no request waits for the LLM; clients poll GET /runs/{id} instead.
 """
 
 import os
-from collections.abc import AsyncIterator
+import secrets
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -14,14 +15,20 @@ from typing import Annotated, Any
 import anthropic
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from applybot.agent.state import ReviewDecision
 from applybot.api.schemas import (
     Accepted,
+    CvSummary,
     ErrorDetail,
+    FactIn,
+    FactView,
+    InstructionsUpdate,
     KeyDeleted,
     PreviewFailure,
+    ProfileView,
     RunCreated,
     RunDetail,
     SettingsUpdate,
@@ -31,6 +38,7 @@ from applybot.latex.compiler import CompilerNotFoundError
 from applybot.latex.parser import LatexParseError, parse
 from applybot.review.diff import ReviewRequest
 from applybot.service.keychain import KeychainError, delete_api_key, save_api_key
+from applybot.service.profile import facts_text
 from applybot.service.runs import (
     PreviewError,
     RunInputs,
@@ -50,24 +58,39 @@ from applybot.service.settings import (
     save_settings,
 )
 from applybot.storage.models import RunStatus, RunSummary
+from applybot.storage.profile import ProfileStore
 from applybot.tools.fetch_job import FetchError, file_to_text
 from applybot.tools.generate_edits import EditPlan
 
 OptionalText = Annotated[str | None, Form()]
 DEV_ORIGIN = "http://localhost:5173"  # Vite, the React development server (M10)
+# With a token, every path starting with one of these needs it (not /health or the app).
+PROTECTED = ("/runs", "/settings", "/profile", "/docs", "/redoc", "/openapi.json")
+PLACEHOLDER = """<!doctype html><title>ApplyBot</title>
+<body style="font-family: system-ui; margin: 3rem">
+<h1>ApplyBot is running</h1>
+<p>The interface hasn't been built yet. In the <code>frontend</code> folder, run
+<code>npm run build</code>, then start ApplyBot again.</p></body>"""
 # How error and PDF responses look, for the generated docs at /docs.
 ERROR: dict[str, Any] = {"model": ErrorDetail}
 PDF: dict[str, Any] = {"content": {"application/pdf": {}}, "description": "A PDF file."}
 
 
 def create_app(
-    manager: RunManager, data_folder: Path, sdk_factory: SdkFactory = anthropic.Anthropic
+    manager: RunManager,
+    data_folder: Path,
+    sdk_factory: SdkFactory = anthropic.Anthropic,
+    *,
+    token: str | None = None,
+    frontend: Path | None = None,
 ) -> FastAPI:
     """The API over `manager`'s runs, with settings kept in `data_folder`.
 
     `sdk_factory` makes the Anthropic client used to check keys and list models
-    (a fake in tests).
+    (a fake in tests). With a `token`, API calls must send `Authorization: Bearer
+    <token>`. `frontend` is the folder of the built React app, served at `/`.
     """
+    profile = ProfileStore(manager.store.engine)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -81,8 +104,29 @@ def create_app(
         CORSMiddleware,
         allow_origins=cors_origins(),
         allow_methods=["GET", "POST", "PUT", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Authorization"],
     )
+
+    if token is not None:
+        expected = f"Bearer {token}".encode()
+
+        @app.middleware("http")
+        async def require_token(
+            request: Request, call_next: Callable[[Request], Awaitable[Any]]
+        ) -> Any:
+            """Only the window ApplyBot opened knows the token, so other programs on this
+            computer can't use the API. (OPTIONS is a browser's CORS check: no token.)"""
+            path = request.url.path
+            if request.method != "OPTIONS" and path.startswith(PROTECTED):
+                sent = request.headers.get("authorization", "").encode()
+                # compare_digest takes the same time whatever matches, so the time a
+                # wrong guess takes doesn't reveal how much of it was right.
+                if not secrets.compare_digest(sent, expected):
+                    return JSONResponse(
+                        {"detail": "Missing or wrong token."},
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                    )
+            return await call_next(request)
 
     # Errors from the service become HTTP status codes in one place.
     @app.exception_handler(RunNotFoundError)
@@ -123,33 +167,44 @@ def create_app(
         responses={400: ERROR},
     )
     def start_run(
-        cv: Annotated[UploadFile, File(description="The LaTeX CV (main.tex).")],
-        facts: Annotated[str, Form()] = "",
-        custom_prompt: Annotated[str, Form()] = "",
         job_url: OptionalText = None,
         job_text: OptionalText = None,
         job_file: Annotated[UploadFile | None, File()] = None,
+        cv: Annotated[
+            UploadFile | None, File(description="A CV for this run only (default: profile)")
+        ] = None,
+        facts: Annotated[str | None, Form(description="Default: the profile's facts")] = None,
+        custom_prompt: Annotated[
+            str | None, Form(description="Default: the profile's instructions")
+        ] = None,
     ) -> RunCreated:
-        """Start tailoring; the run continues in the background."""
+        """Start tailoring the saved profile's CV to a job; the run continues in the
+        background. A CV, facts or instructions sent here are used instead, for this run."""
         if sum(x is not None for x in (job_url, job_text, job_file)) != 1:
             raise bad_request("Give exactly one of job_url, job_text or job_file.")
         # Only web addresses: a file path here would let a caller read the server's files.
         if job_url is not None and not job_url.startswith(("http://", "https://")):
             raise bad_request("job_url must start with http:// or https://.")
-        try:
-            cv_tex = cv.file.read().decode("utf-8")
-            parse(cv_tex)  # reject a CV that can't be parsed now, not minutes later
-            if job_file is not None:
+        if cv is not None:
+            cv_tex, cv_name = read_cv(cv)
+        else:
+            saved = profile.active_cv()
+            if saved is None:
+                raise bad_request("No base CV yet: upload one to your profile first.")
+            cv_tex, cv_name = saved.tex, saved.filename
+        if job_file is not None:
+            try:
                 job_text = file_to_text(job_file.filename or "job", job_file.file.read())
-        except UnicodeDecodeError as error:
-            raise bad_request("The CV must be a UTF-8 text file.") from error
-        except (LatexParseError, FetchError) as error:
-            raise bad_request(str(error)) from error
+            except FetchError as error:
+                raise bad_request(str(error)) from error
 
         inputs = RunInputs(
             cv_tex=cv_tex,
-            facts=facts,
-            custom_prompt=custom_prompt,
+            cv_filename=cv_name,
+            facts=facts if facts is not None else facts_text(profile.list_facts()),
+            custom_prompt=(
+                custom_prompt if custom_prompt is not None else profile.get_profile().instructions
+            ),
             job_source=job_url,
             job_text=job_text,
         )
@@ -278,7 +333,94 @@ def create_app(
             raise bad_request("No API key: add one first.")
         return list_models(key, sdk_factory)
 
+    # --- Profile: what every run starts from ---------------------------------------------
+
+    def profile_view() -> ProfileView:
+        saved = profile.active_cv()
+        return ProfileView(
+            cv=CvSummary.of(saved) if saved else None,
+            facts=[FactView.of(fact) for fact in profile.list_facts()],
+            instructions=profile.get_profile().instructions,
+        )
+
+    @app.get("/profile", tags=["profile"], summary="Your saved CV, facts and instructions")
+    def get_profile() -> ProfileView:
+        return profile_view()
+
+    @app.put(
+        "/profile/cv",
+        tags=["profile"],
+        summary="Upload your base CV (.tex)",
+        responses={400: ERROR},
+    )
+    def put_cv(
+        cv: Annotated[UploadFile, File(description="The LaTeX CV (main.tex).")],
+    ) -> ProfileView:
+        tex, name = read_cv(cv)
+        saved = profile.save_cv(tex, name)  # the same file again reuses the stored copy
+        profile.update_profile(cv_id=saved.id)
+        return profile_view()
+
+    @app.put("/profile/instructions", tags=["profile"], summary="Save your own instructions")
+    def put_instructions(update: InstructionsUpdate) -> ProfileView:
+        profile.update_profile(instructions=update.instructions.strip())
+        return profile_view()
+
+    @app.post(
+        "/profile/facts",
+        status_code=status.HTTP_201_CREATED,
+        tags=["profile"],
+        summary="Add a fact",
+    )
+    def add_fact(fact: FactIn) -> FactView:
+        return FactView.of(profile.add_fact(fact.kind, fact.text.strip()))
+
+    @app.put(
+        "/profile/facts/{fact_id}",
+        tags=["profile"],
+        summary="Change a fact",
+        responses={404: ERROR},
+    )
+    def update_fact(fact_id: int, fact: FactIn) -> FactView:
+        updated = profile.update_fact(fact_id, fact.kind, fact.text.strip())
+        if updated is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"No fact {fact_id}.")
+        return FactView.of(updated)
+
+    @app.delete(
+        "/profile/facts/{fact_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["profile"],
+        summary="Delete a fact",
+        responses={404: ERROR},
+    )
+    def delete_fact(fact_id: int) -> None:
+        if not profile.delete_fact(fact_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"No fact {fact_id}.")
+
+    # --- The app itself, at / (after the API routes, so they take precedence) ----------
+
+    if frontend is not None and (frontend / "index.html").exists():
+        app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+    else:
+
+        @app.get("/", include_in_schema=False)
+        def placeholder() -> HTMLResponse:
+            return HTMLResponse(PLACEHOLDER)
+
     return app
+
+
+def read_cv(upload: UploadFile) -> tuple[str, str]:
+    """An uploaded CV's text and file name, checked now rather than minutes into a run."""
+    try:
+        tex = upload.file.read().decode("utf-8")
+        parse(tex)
+    except UnicodeDecodeError as error:
+        raise bad_request("The CV must be a UTF-8 text file.") from error
+    except LatexParseError as error:
+        raise bad_request(str(error)) from error
+    return tex, upload.filename or "main.tex"
 
 
 def cors_origins() -> list[str]:

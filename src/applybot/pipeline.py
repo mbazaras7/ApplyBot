@@ -70,6 +70,7 @@ def run_tailor(
     """
     inputs = RunInputs(
         cv_tex=cv_path.read_bytes().decode("utf-8"),
+        cv_filename=cv_path.name,
         facts=facts_path.read_text(encoding="utf-8") if facts_path else "",
         custom_prompt=custom_prompt,
         job_source=job_source,

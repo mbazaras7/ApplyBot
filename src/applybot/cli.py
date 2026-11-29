@@ -157,19 +157,35 @@ def serve(
         Path | None,
         typer.Option(help="Where run folders are saved (default: in the data folder)."),
     ] = None,
+    token: Annotated[
+        str | None, typer.Option(help="Require this token on API calls (default: none).")
+    ] = None,
 ) -> None:
-    """Start the local API that the desktop app talks to."""
+    """Start the local API on its own, for developing the frontend (`app` opens the
+    window too)."""
     # Imported here so the other commands don't pay for loading the web server.
     import uvicorn
 
     from applybot.api.app import create_app
+    from applybot.desktop import frontend_folder
     from applybot.service.runs import RunManager
 
     folder = data_dir()
     manager = RunManager(folder, lambda: make_llm(folder), out_root=out_dir or folder / "runs")
     console.print(f"ApplyBot API on http://127.0.0.1:{port} (docs at /docs). Ctrl+C to stop.")
+    if token:
+        console.print("API calls need the header: Authorization: Bearer <your token>")
+    api = create_app(manager, folder, token=token, frontend=frontend_folder())
     # 127.0.0.1 only: the API is for programs on this computer, never the network.
-    uvicorn.run(create_app(manager, folder), host="127.0.0.1", port=port)
+    uvicorn.run(api, host="127.0.0.1", port=port)
+
+
+@app.command(name="app")
+def desktop_app() -> None:
+    """Open ApplyBot as a desktop app (its own window)."""
+    from applybot.desktop import run_app
+
+    run_app(data_dir())
 
 
 def local_time(run: Run | RunSummary) -> str:

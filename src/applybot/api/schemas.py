@@ -2,10 +2,10 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 
 from applybot.service.settings import KeySource
-from applybot.storage.models import Run, RunStatus
+from applybot.storage.models import Cv, Fact, FactKind, Run, RunStatus
 from applybot.tools.validate import Problem
 
 
@@ -87,3 +87,50 @@ class SettingsUpdate(BaseModel):
 
 class KeyDeleted(BaseModel):
     deleted: bool
+
+
+# --- Profile -----------------------------------------------------------------------------
+
+
+class CvSummary(BaseModel):
+    """The saved base CV, without its text."""
+
+    id: int
+    filename: str
+    created_at: datetime
+
+    @classmethod
+    def of(cls, cv: Cv) -> "CvSummary":
+        assert cv.id is not None
+        return cls(id=cv.id, filename=cv.filename, created_at=cv.created_at)
+
+
+class FactIn(BaseModel):
+    """A fact to add, or a fact's new kind and text."""
+
+    kind: FactKind
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class FactView(BaseModel):
+    id: int
+    kind: FactKind
+    text: str
+    position: int
+
+    @classmethod
+    def of(cls, fact: Fact) -> "FactView":
+        assert fact.id is not None
+        return cls(id=fact.id, kind=fact.kind, text=fact.text, position=fact.position)
+
+
+class InstructionsUpdate(BaseModel):
+    instructions: str = Field(max_length=5000)
+
+
+class ProfileView(BaseModel):
+    """Everything a new run starts from, apart from the job."""
+
+    cv: CvSummary | None
+    facts: list[FactView]
+    instructions: str

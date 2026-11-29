@@ -9,6 +9,7 @@ from sqlalchemy import event
 from applybot.storage import paths
 from applybot.storage.history import HistoryStore, open_history
 from applybot.storage.models import Run, RunStatus
+from applybot.storage.profile import ProfileStore
 
 T0 = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
 
@@ -19,7 +20,7 @@ def make_run(thread_id: str, created_at: datetime = T0, **fields: Any) -> Run:
         created_at=created_at,
         updated_at=created_at,
         run_dir=f"runs/{thread_id}",
-        base_cv_tex=r"\documentclass{article}",
+        cv_id=1,  # the CV every test store starts with
         job_json="{}",
         analysis_json="{}",
         **fields,
@@ -28,7 +29,9 @@ def make_run(thread_id: str, created_at: datetime = T0, **fields: Any) -> Run:
 
 @pytest.fixture
 def store(tmp_path: Path) -> HistoryStore:
-    return HistoryStore(tmp_path / "history.db")
+    history = HistoryStore(tmp_path / "history.db")
+    ProfileStore(history.engine).save_cv(r"\documentclass{article}", "main.tex")  # id 1
+    return history
 
 
 def test_data_dir_override_is_created(data_dir: Path) -> None:
@@ -125,5 +128,5 @@ def test_list_never_reads_the_stored_files(store: HistoryStore) -> None:
     assert summary.status == RunStatus.queued
     assert summary.created_at == T0
     [select_sql] = statements
-    for column in ("tailored_pdf", "report_md", "base_cv_tex", "tailored_tex"):
+    for column in ("tailored_pdf", "report_md", "tailored_tex"):
         assert column not in select_sql

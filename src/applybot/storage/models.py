@@ -26,6 +26,49 @@ class RunStatus(StrEnum):
     failed = "failed"  # stopped by an error; see `error`
 
 
+class Cv(SQLModel, table=True):
+    """A base CV, stored once. Runs and the profile point at it by ID.
+
+    `sha256` identifies the content, so uploading the same file again reuses this row
+    instead of storing a second copy.
+    """
+
+    id: int | None = Field(default=None, primary_key=True)
+    sha256: str = Field(unique=True)
+    filename: str
+    tex: str
+    created_at: datetime
+
+
+class FactKind(StrEnum):
+    project = "project"
+    experience = "experience"
+    skill = "skill"
+    course = "course"
+    other = "other"
+
+
+class Fact(SQLModel, table=True):
+    """One extra true fact about the user, beyond what the CV says."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    kind: FactKind
+    text: str
+    position: int  # display order
+    created_at: datetime
+
+
+class Profile(SQLModel, table=True):
+    """The user's saved inputs: which CV to tailor and their own instructions.
+
+    Always one row (id 1): ApplyBot has one user per installation.
+    """
+
+    id: int = Field(default=1, primary_key=True)
+    cv_id: int | None = Field(default=None, foreign_key="cv.id")
+    instructions: str = ""
+
+
 class Run(SQLModel, table=True):
     """One tailoring run: what went in, what came out, and where it got to.
 
@@ -50,8 +93,9 @@ class Run(SQLModel, table=True):
     job_json: str | None = None
     analysis_json: str | None = None
 
-    # Inputs, known when the run is submitted
-    base_cv_tex: str
+    # Inputs, known when the run is submitted. Facts and instructions are copied as
+    # text, so the run still shows what it used after the profile changes.
+    cv_id: int = Field(foreign_key="cv.id", index=True)
     facts_md: str = ""
     custom_prompt: str = ""
 
