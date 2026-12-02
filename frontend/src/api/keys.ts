@@ -10,6 +10,9 @@ export type FactKind = Schemas['FactKind']
 export type Settings = Schemas['SettingsView']
 export type ReviewRequest = Schemas['ReviewRequest']
 export type Decision = Schemas['ReviewDecision']
+export type EditPlan = Schemas['EditPlan']
+export type ReviewBlock = Schemas['ReviewBlock']
+export type Problem = Schemas['Problem']
 
 export const FACT_KINDS: { value: FactKind; label: string }[] = [
   { value: 'experience', label: 'Experience' },
