@@ -33,10 +33,14 @@ api.use(auth)
 
 export class ApiError extends Error {
   readonly status: number
+  /** The parsed error response, for errors that carry more than a message (e.g. the
+   * preview's list of problems). */
+  readonly body: unknown
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, body?: unknown) {
     super(message)
     this.status = status
+    this.body = body
   }
 }
 
@@ -54,7 +58,8 @@ export function errorMessage(status: number, body: unknown): string {
 /** The data of an openapi-fetch result, or an ApiError with the server's message. */
 export function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): T {
   if (result.error !== undefined || !result.response.ok) {
-    throw new ApiError(result.response.status, errorMessage(result.response.status, result.error))
+    const { status } = result.response
+    throw new ApiError(status, errorMessage(status, result.error), result.error)
   }
   return result.data as T
 }
@@ -67,7 +72,7 @@ export async function sendForm<T>(method: 'POST' | 'PUT', path: string, form: Fo
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const response = await globalThis.fetch(`${API_URL}${path}`, { method, body: form, headers })
   const body: unknown = await response.json().catch(() => undefined)
-  if (!response.ok) throw new ApiError(response.status, errorMessage(response.status, body))
+  if (!response.ok) throw new ApiError(response.status, errorMessage(response.status, body), body)
   return body as T
 }
 
@@ -79,7 +84,7 @@ export async function fetchBlob(path: string): Promise<Blob> {
   const response = await globalThis.fetch(`${API_URL}${path}`, { headers })
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => undefined)
-    throw new ApiError(response.status, errorMessage(response.status, body))
+    throw new ApiError(response.status, errorMessage(response.status, body), body)
   }
   return response.blob()
 }

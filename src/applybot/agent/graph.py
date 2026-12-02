@@ -35,7 +35,13 @@ from applybot.latex.compiler import CompileResult, compile_tex
 from applybot.latex.models import Block, CVDocument, Heading, Segment
 from applybot.latex.parser import parse, slugify
 from applybot.llm.client import LLMClient
-from applybot.review.diff import DiffEntry, ReviewRequest, build_diff
+from applybot.review.diff import (
+    DiffEntry,
+    ReviewBlock,
+    ReviewRequest,
+    build_diff,
+    editable_blocks,
+)
 from applybot.storage.history import HistoryStore
 from applybot.storage.models import RunStatus
 from applybot.tools.analyse import JobAnalysis, RequirementFinding, analyse_and_plan
@@ -63,7 +69,7 @@ from applybot.tools.validate import (
 CHECKPOINT_TYPES = (
     CVDocument, Block, Segment, Heading, JobPosting, Edit, EditPlan, Problem, DroppedEdit,
     CompileResult, ReviewDecision, ReviewRound, ReviewRequest, DiffEntry, CVIndex, Chunk,
-    JobAnalysis, RequirementFinding,
+    JobAnalysis, RequirementFinding, ReviewBlock,
 )  # fmt: skip
 # Each review round is a few graph steps; LangGraph's default limit of 25 is too low
 # for several rounds of edit / reject.
@@ -266,6 +272,7 @@ class Nodes:
             attempts=state["attempts"],
             can_approve=not state.get("review_errors"),
             analysis=state.get("analysis"),
+            blocks=editable_blocks(state["doc"]),
         )
         # Recorded here, not in human_review: that node re-runs from the top on resume.
         self.record(state, status=RunStatus.awaiting_review)

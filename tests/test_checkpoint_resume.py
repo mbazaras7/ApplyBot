@@ -40,6 +40,8 @@ def test_paused_run_resumes_in_a_new_graph(tmp_path: Path) -> None:
         saved = graph.get_state(graph_config(run.thread_id))
         assert saved.next == ("human_review",)
         assert saved.values["review_request"].plan.edits[0].block_id == GOOD_ACME["block_id"]
+        # The review, including every editable block, comes back from the saved state.
+        assert "exp.acme-corp.1" in [b.block_id for b in saved.values["review_request"].blocks]
         resume: Command[str] = Command(resume=ReviewDecision(action="approve"))
         progress = advance(graph, store, run_id, run.thread_id, resume)
 

@@ -5,7 +5,7 @@ import { render } from '@testing-library/react'
 import type { ReactElement, ReactNode } from 'react'
 import { vi } from 'vitest'
 
-type Reply = { status?: number; json?: unknown }
+type Reply = { status?: number; json?: unknown; bytes?: string; type?: string }
 type Route = Reply | ((body: unknown) => Reply)
 
 export interface Call {
@@ -30,6 +30,9 @@ export function fakeApi(routes: Record<string, Route>) {
       if (route === undefined) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 })
       const reply = typeof route === 'function' ? route(body) : route
       const status = reply.status ?? 200
+      if (reply.bytes !== undefined) {
+        return new Response(reply.bytes, { status, headers: { 'Content-Type': reply.type ?? '' } })
+      }
       return new Response(status === 204 ? null : JSON.stringify(reply.json ?? null), {
         status,
         headers: { 'Content-Type': 'application/json' },

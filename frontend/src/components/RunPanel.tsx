@@ -1,7 +1,7 @@
 import { FileDown, LoaderCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { SimpleReview } from '@/components/SimpleReview'
+import { ReviewScreen } from '@/components/review/ReviewScreen'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -74,7 +74,7 @@ export function RunPanel({ runId }: { runId: number }) {
                 {run.data.step ?? 'Waiting to start'}…
               </p>
             )}
-            {run.data.status === 'awaiting_review' && <SimpleReview runId={runId} />}
+            {run.data.status === 'awaiting_review' && <ReviewScreen runId={runId} />}
             {run.data.status === 'failed' && (
               <Alert variant="destructive">
                 <AlertTitle>The run failed</AlertTitle>

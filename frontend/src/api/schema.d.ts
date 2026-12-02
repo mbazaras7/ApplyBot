@@ -520,6 +520,23 @@ export interface components {
             requirement: string;
         };
         /**
+         * ReviewBlock
+         * @description An editable block as the CV has it, so a reviewer can edit any of them.
+         */
+        ReviewBlock: {
+            /** Block Id */
+            block_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "summary" | "item" | "skills_line";
+            /** Text */
+            text: string;
+            /** Where */
+            where: string;
+        };
+        /**
          * ReviewDecision
          * @description The reviewer's answer, sent back into the graph with `Command(resume=...)`.
          */
@@ -544,6 +561,11 @@ export interface components {
             analysis?: components["schemas"]["JobAnalysis"] | null;
             /** Attempts */
             attempts: number;
+            /**
+             * Blocks
+             * @default []
+             */
+            blocks: components["schemas"]["ReviewBlock"][];
             /** Can Approve */
             can_approve: boolean;
             /** Dropped */

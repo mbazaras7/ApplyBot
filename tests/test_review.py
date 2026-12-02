@@ -7,7 +7,13 @@ from fakes import ANALYSIS
 from rich.console import Console
 
 from applybot.latex.parser import parse
-from applybot.review.diff import ReviewRequest, build_diff, render_review, word_diff
+from applybot.review.diff import (
+    ReviewRequest,
+    build_diff,
+    editable_blocks,
+    render_review,
+    word_diff,
+)
 from applybot.review.editor import (
     HAND_EDIT_RATIONALE,
     EditFileError,
@@ -133,3 +139,15 @@ def test_render_review_shows_everything() -> None:
     assert "speed" in output  # rationale
     assert "error: 2 pages but the original has 1" in output
     assert "2 edits, generated in 2 attempt(s)." in output
+
+
+def test_editable_blocks_lists_every_editable_block_in_order() -> None:
+    doc = parse(SAMPLE.read_bytes().decode("utf-8"))
+    blocks = editable_blocks(doc)
+    expected = [b for b in doc.blocks if b.editable]
+    assert [b.block_id for b in blocks] == [b.id for b in expected]
+    assert [b.text for b in blocks] == [b.text for b in expected]  # the original text
+    acme = next(b for b in blocks if b.block_id == "exp.acme-corp.1")
+    assert acme.where == "Experience > Acme Corp"
+    assert acme.kind == "item"
+    assert not any(b.block_id.startswith("edu.") for b in blocks)  # education isn't editable

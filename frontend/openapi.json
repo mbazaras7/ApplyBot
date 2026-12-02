@@ -531,6 +531,40 @@
         "title": "RequirementFinding",
         "type": "object"
       },
+      "ReviewBlock": {
+        "description": "An editable block as the CV has it, so a reviewer can edit any of them.",
+        "properties": {
+          "block_id": {
+            "title": "Block Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "summary",
+              "item",
+              "skills_line"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "where": {
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "block_id",
+          "where",
+          "kind",
+          "text"
+        ],
+        "title": "ReviewBlock",
+        "type": "object"
+      },
       "ReviewDecision": {
         "description": "The reviewer's answer, sent back into the graph with `Command(resume=...)`.",
         "properties": {
@@ -581,6 +615,14 @@
           "attempts": {
             "title": "Attempts",
             "type": "integer"
+          },
+          "blocks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReviewBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
           },
           "can_approve": {
             "title": "Can Approve",
