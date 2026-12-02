@@ -83,6 +83,11 @@ def test_full_run_over_http(client: TestClient) -> None:
     assert review["plan"]["edits"][0]["block_id"] == GOOD_ACME["block_id"]
     assert review["can_approve"] is True
     assert review["analysis"]["fit_score"] == 64
+    assert {
+        "block_id": "exp.acme-corp.1",
+        "where": "Experience > Acme Corp",
+        "kind": "item",
+    }.items() <= next(b for b in review["blocks"] if b["block_id"] == "exp.acme-corp.1").items()
 
     response = client.post(f"/runs/{run_id}/decision", json={"action": "approve"})
     assert response.status_code == 202

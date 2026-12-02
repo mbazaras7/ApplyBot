@@ -8,7 +8,7 @@ from rich.console import Console, Group
 from rich.panel import Panel
 from rich.text import Text
 
-from applybot.latex.models import CVDocument
+from applybot.latex.models import Block, BlockKind, CVDocument
 from applybot.tools.analyse import JobAnalysis
 from applybot.tools.generate_edits import EditPlan
 from applybot.tools.validate import DroppedEdit, Problem
@@ -23,6 +23,15 @@ class DiffEntry(BaseModel):
     problems: list[Problem]
 
 
+class ReviewBlock(BaseModel):
+    """An editable block as the CV has it, so a reviewer can edit any of them."""
+
+    block_id: str
+    where: str  # "Experience > Acme Corp"
+    kind: BlockKind
+    text: str  # the original text
+
+
 class ReviewRequest(BaseModel):
     """Everything the review step shows, sent out of the graph by `interrupt()`."""
 
@@ -33,6 +42,21 @@ class ReviewRequest(BaseModel):
     attempts: int
     can_approve: bool  # False while hand edits still fail validation
     analysis: JobAnalysis | None = None  # fit score, reasoning and gaps, shown first
+    # Every editable block, in CV order. Empty for reviews paused before Milestone 11.
+    blocks: list[ReviewBlock] = []
+
+
+def where(block: Block) -> str:
+    """Where a block sits in the CV, e.g. "Experience > Acme Corp"."""
+    return f"{block.section} > {block.parent_heading}" if block.parent_heading else block.section
+
+
+def editable_blocks(doc: CVDocument) -> list[ReviewBlock]:
+    return [
+        ReviewBlock(block_id=block.id, where=where(block), kind=block.kind, text=block.text)
+        for block in doc.blocks
+        if block.editable
+    ]
 
 
 def build_diff(doc: CVDocument, plan: EditPlan, problems: list[Problem]) -> list[DiffEntry]:
@@ -40,13 +64,10 @@ def build_diff(doc: CVDocument, plan: EditPlan, problems: list[Problem]) -> list
     entries = []
     for edit in plan.edits:
         block = blocks.get(edit.block_id)
-        where = block.section if block else "unknown block"
-        if block and block.parent_heading:
-            where += f" > {block.parent_heading}"
         entries.append(
             DiffEntry(
                 block_id=edit.block_id,
-                where=where,
+                where=where(block) if block else "unknown block",
                 old=block.text if block else "",
                 new=edit.new_text,
                 rationale=edit.rationale,
