@@ -44,7 +44,7 @@ from applybot.review.diff import (
 )
 from applybot.storage.history import HistoryStore
 from applybot.storage.models import RunStatus
-from applybot.tools.analyse import JobAnalysis, RequirementFinding, analyse_and_plan
+from applybot.tools.analyse import JobAnalysis, RequirementFinding, analyse_and_plan, is_low_fit
 from applybot.tools.cv_index import Chunk, CVIndex, Embedder, FastEmbedder
 from applybot.tools.extract_job import JobPosting, extract_job
 from applybot.tools.fetch_job import fetch_job
@@ -273,6 +273,7 @@ class Nodes:
             can_approve=not state.get("review_errors"),
             analysis=state.get("analysis"),
             blocks=editable_blocks(state["doc"]),
+            low_fit=is_low_fit(state["analysis"].fit_score) if state.get("analysis") else False,
         )
         # Recorded here, not in human_review: that node re-runs from the top on resume.
         self.record(state, status=RunStatus.awaiting_review)

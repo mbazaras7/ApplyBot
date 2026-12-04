@@ -11,16 +11,24 @@ export function plannedTexts(review: ReviewRequest): Drafts {
   return Object.fromEntries(review.plan.edits.map((edit) => [edit.block_id, edit.new_text]))
 }
 
-/** The plan to send: one edit per block whose text differs from the original CV. A block
- * still holding the model's suggestion keeps the model's reason; anything else is yours. */
+/** The plan to send: one edit per block whose text differs from the original CV. Its
+ * reason says where the text came from, and ends up in the report:
+ * - still the model's suggestion: the model's reason;
+ * - a suggestion the validators rejected, used anyway: its reason plus why it was rejected;
+ * - anything else: "Edited by you". */
 export function planFromDrafts(review: ReviewRequest, drafts: Drafts): EditPlan {
   const suggestions = new Map(review.entries.map((entry) => [entry.block_id, entry]))
+  const rejected = new Map(review.dropped.map((dropped) => [dropped.edit.block_id, dropped]))
   const edits = review.blocks.flatMap((block) => {
     const text = drafts[block.block_id] ?? block.text
     if (text === block.text) return []
     const suggestion = suggestions.get(block.block_id)
-    const rationale =
-      suggestion && suggestion.new === text ? suggestion.rationale : 'Edited by you'
+    const overridden = rejected.get(block.block_id)
+    let rationale = 'Edited by you'
+    if (suggestion && suggestion.new === text) rationale = suggestion.rationale
+    else if (overridden && overridden.edit.new_text === text) {
+      rationale = `${overridden.edit.rationale} (used despite: ${overridden.reasons.join('; ')})`
+    }
     return [{ block_id: block.block_id, new_text: text, rationale }]
   })
   return { edits }

@@ -11,11 +11,14 @@ from applybot.latex.parser import parse
 from applybot.tools.analyse import (
     ANALYSIS_PROMPT,
     FACTS_ID,
+    FIT_WARNING_BELOW,
     MAX_STEPS,
     JobAnalysis,
     SearchCV,
     analyse_and_plan,
     analysis_schema,
+    is_low_fit,
+    low_fit_warning,
 )
 from applybot.tools.cv_index import CVIndex
 from applybot.tools.extract_job import JobPosting
@@ -107,3 +110,10 @@ def test_facts_count_as_evidence_only_when_given(index: CVIndex) -> None:
     analysis_schema(index, with_facts=True).model_validate(cites_facts)
     with pytest.raises(ValidationError):
         analysis_schema(index).model_validate(cites_facts)
+
+
+def test_low_fit_threshold() -> None:
+    assert is_low_fit(FIT_WARNING_BELOW - 1)
+    assert not is_low_fit(FIT_WARNING_BELOW)  # "below" the threshold, not at it
+    assert not is_low_fit(100)
+    assert str(FIT_WARNING_BELOW) in low_fit_warning(12)

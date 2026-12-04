@@ -15,6 +15,7 @@ from applybot.tools.validate import (
     Problem,
     ValidationContext,
     brace_problems,
+    check_length,
     check_noop,
     check_reparse,
     drop_failing_edits,
@@ -392,3 +393,49 @@ def test_soften_turns_only_truthfulness_errors_into_warnings() -> None:
         "braces", "escaping", "structure", "ids", "reparse", "compile"
     }  # fmt: skip
     assert all(p.severity == "error" for p in problems)  # the originals are unchanged
+
+
+# --- Length: the summary gets more room than bullets (Milestone 11B) ------------------------
+
+SUMMARY = Block(
+    id="summary.1", kind="summary", section="Summary", parent_heading=None,
+    text="x" * 100, editable=True,
+)  # fmt: skip
+BULLET = Block(
+    id="exp.acme.1", kind="item", section="Experience", parent_heading="Acme",
+    text="x" * 100, editable=True,
+)  # fmt: skip
+
+
+def resized(block: Block, length: int) -> Edit:
+    return Edit(block_id=block.id, new_text="y" * length, rationale="r")
+
+
+@pytest.mark.parametrize("length", [60, 65, 100, 135, 140])
+def test_summary_may_change_by_up_to_40_percent(length: int) -> None:
+    assert check_length(resized(SUMMARY, length), SUMMARY) == []
+
+
+@pytest.mark.parametrize("length", [55, 145])
+def test_summary_beyond_40_percent_is_flagged(length: int) -> None:
+    [problem] = check_length(resized(SUMMARY, length), SUMMARY)
+    assert problem.rule == "length"
+    assert "40%" in problem.message  # says which limit applies
+    assert "20%" not in problem.message  # and only that one
+
+
+@pytest.mark.parametrize("length", [80, 120])
+def test_bullets_keep_the_20_percent_limit(length: int) -> None:
+    assert check_length(resized(BULLET, length), BULLET) == []
+
+
+@pytest.mark.parametrize("length", [75, 125, 135])
+def test_bullets_beyond_20_percent_are_flagged(length: int) -> None:
+    [problem] = check_length(resized(BULLET, length), BULLET)
+    assert "20%" in problem.message
+    assert "40%" not in problem.message  # the summary's limit isn't a bullet's business
+
+
+def test_skills_lines_have_no_length_limit() -> None:
+    skills = BULLET.model_copy(update={"id": "skills.languages", "kind": "skills_line"})
+    assert check_length(resized(skills, 300), skills) == []

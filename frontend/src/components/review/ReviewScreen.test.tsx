@@ -138,3 +138,38 @@ it("lists a preview's problems", async () => {
   expect(await screen.findByText('The edits have errors.')).toBeInTheDocument()
   expect(screen.getByText('exp.acme.1: Unbalanced braces')).toBeInTheDocument()
 })
+
+it('shows rejected suggestions, and uses one anyway as your edit', async () => {
+  const calls = serve()
+  renderWithClient(<ReviewScreen runId={3} />)
+  const user = userEvent.setup()
+  const rejected = await screen.findByLabelText('Rejected exp.acme.2')
+  expect(within(rejected).getByText('new skill not in your CV: Kubernetes')).toBeInTheDocument()
+  expect(added(rejected)).toContain('Kubernetes')
+
+  await user.click(within(rejected).getByRole('button', { name: 'Use anyway' }))
+  expect(added(screen.getByLabelText('Bullet exp.acme.2'))).toContain('Kubernetes') // now in your CV
+  expect(screen.queryByLabelText('Rejected exp.acme.2')).toBeNull()
+  expect(screen.getByText('All in use.')).toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Check my edits' }))
+  await waitFor(() => {
+    const body = decision(calls) as { plan: { edits: { block_id: string; rationale: string }[] } }
+    expect(body.plan.edits.find((edit) => edit.block_id === 'exp.acme.2')?.rationale).toMatch(
+      /used despite: new skill not in your CV: Kubernetes/,
+    )
+  })
+})
+
+it('warns when the job looks like a poor fit', async () => {
+  serve({ ...REVIEW, low_fit: true, analysis: { ...REVIEW.analysis!, fit_score: 38 } })
+  renderWithClient(<ReviewScreen runId={3} />)
+  expect(await screen.findByText('This job looks like a poor fit (38/100)')).toBeInTheDocument()
+})
+
+it('does not warn for a good fit', async () => {
+  serve()
+  renderWithClient(<ReviewScreen runId={3} />)
+  await screen.findByText('Fit 72/100')
+  expect(screen.queryByText(/poor fit/)).toBeNull()
+})
