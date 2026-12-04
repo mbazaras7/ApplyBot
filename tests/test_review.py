@@ -21,7 +21,7 @@ from applybot.review.editor import (
     edits_to_text,
     text_to_edits,
 )
-from applybot.tools.analyse import JobAnalysis
+from applybot.tools.analyse import FIT_WARNING_BELOW, JobAnalysis
 from applybot.tools.generate_edits import Edit, EditPlan
 from applybot.tools.validate import Problem
 
@@ -151,3 +151,14 @@ def test_editable_blocks_lists_every_editable_block_in_order() -> None:
     assert acme.where == "Experience > Acme Corp"
     assert acme.kind == "item"
     assert not any(b.block_id.startswith("edu.") for b in blocks)  # education isn't editable
+
+
+def test_cli_review_warns_about_a_low_fit() -> None:
+    analysis = JobAnalysis.model_validate({**ANALYSIS, "fit_score": FIT_WARNING_BELOW - 1})
+    request = ReviewRequest(
+        plan=PLAN, entries=[], plan_problems=[], dropped=[], attempts=1, can_approve=True,
+        analysis=analysis,
+    )  # fmt: skip
+    console = Console(record=True, width=200)
+    render_review(console, request)
+    assert "This job looks like a poor fit" in console.export_text()

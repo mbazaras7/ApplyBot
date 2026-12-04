@@ -3,7 +3,7 @@
 from applybot.agent.state import ReviewRound
 from applybot.latex.compiler import CompileResult
 from applybot.latex.models import CVDocument
-from applybot.tools.analyse import JobAnalysis
+from applybot.tools.analyse import JobAnalysis, is_low_fit, low_fit_warning
 from applybot.tools.cv_index import plain
 from applybot.tools.extract_job import JobPosting
 from applybot.tools.generate_edits import Edit
@@ -28,7 +28,10 @@ def introduced_words(old: str, new: str) -> list[str]:
 
 
 def fit_section(analysis: JobAnalysis) -> list[str]:
-    lines = [f"## Fit: {analysis.fit_score}/100", "", analysis.fit_reasoning, ""]
+    lines = [f"## Fit: {analysis.fit_score}/100", ""]
+    if is_low_fit(analysis.fit_score):
+        lines += [f"> **Warning:** {low_fit_warning(analysis.fit_score)}", ""]
+    lines += [analysis.fit_reasoning, ""]
     lines += ["| Requirement | Finding | Evidence | Note |", "|---|---|---|---|"]
     for finding in analysis.findings:
         evidence = ", ".join(f"`{e}`" for e in finding.evidence) or "none"

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from fakes import (
+    ANALYSIS,
     GOOD_ACME,
     GOOD_GLOBEX,
     FakeEmbedder,
@@ -24,6 +25,7 @@ from applybot.service.runs import (
     RunStateError,
 )
 from applybot.storage.models import RunStatus
+from applybot.tools.analyse import FIT_WARNING_BELOW
 from applybot.tools.generate_edits import Edit, EditPlan
 
 SAMPLE = Path(__file__).parent / "fixtures" / "sample_cv.tex"
@@ -215,3 +217,16 @@ def test_review_and_preview_need_no_llm(tmp_path: Path) -> None:
         broken = {**GOOD_ACME, "new_text": "{"}
         after.preview(run_id, EditPlan(edits=[Edit.model_validate(broken)]))
     after.close()
+
+
+def test_review_flags_a_low_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(ANALYSIS, "fit_score", FIT_WARNING_BELOW - 1)
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME]]))
+    assert manager.review(manager.submit(INPUTS)).low_fit is True
+    manager.close()
+
+
+def test_review_does_not_flag_a_good_fit(tmp_path: Path) -> None:
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME]]))
+    assert manager.review(manager.submit(INPUTS)).low_fit is False  # the fake scores 64
+    manager.close()

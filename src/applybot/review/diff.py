@@ -9,7 +9,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from applybot.latex.models import Block, BlockKind, CVDocument
-from applybot.tools.analyse import JobAnalysis
+from applybot.tools.analyse import JobAnalysis, is_low_fit, low_fit_warning
 from applybot.tools.generate_edits import EditPlan
 from applybot.tools.validate import DroppedEdit, Problem
 
@@ -44,6 +44,7 @@ class ReviewRequest(BaseModel):
     analysis: JobAnalysis | None = None  # fit score, reasoning and gaps, shown first
     # Every editable block, in CV order. Empty for reviews paused before Milestone 11.
     blocks: list[ReviewBlock] = []
+    low_fit: bool = False  # fit score below FIT_WARNING_BELOW: warn that the job doesn't fit
 
 
 def where(block: Block) -> str:
@@ -101,6 +102,8 @@ def problem_line(problem: Problem) -> Text:
 def render_fit(console: Console, analysis: JobAnalysis) -> None:
     """Fit score and gaps first, so a poor match is obvious before reading any edit."""
     body = [Text(analysis.fit_reasoning)]
+    if is_low_fit(analysis.fit_score):
+        body.insert(0, Text(low_fit_warning(analysis.fit_score), style="bold yellow"))
     for gap in analysis.gaps:
         body.append(Text(f"gap: {gap.requirement}: {gap.note}", style="yellow"))
     title = f"Fit {analysis.fit_score}/100"

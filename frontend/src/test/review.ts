@@ -20,7 +20,17 @@ export const REVIEW: ReviewRequest = {
     },
   ],
   plan_problems: [],
-  dropped: [],
+  dropped: [
+    {
+      edit: {
+        block_id: 'exp.acme.2',
+        new_text: 'Wrote Kubernetes integration tests.',
+        rationale: 'Mirrors the Kubernetes requirement.',
+      },
+      reasons: ['new skill not in your CV: Kubernetes'],
+    },
+  ],
+  low_fit: false,
   attempts: 1,
   can_approve: true,
   analysis: {

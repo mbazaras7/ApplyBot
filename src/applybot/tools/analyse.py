@@ -7,7 +7,7 @@ overall fit. generate_edits uses this to aim its edits; the review shows the fit
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, create_model, field_validator
+from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
 
 from applybot.llm.client import LLMClient, Tool
 from applybot.tools.cv_index import CVIndex, Embedder, format_search_results
@@ -28,13 +28,35 @@ class RequirementFinding(BaseModel):
     note: str
 
 
+# Below this fit score, ApplyBot warns that the job doesn't fit (it still tailors).
+# Calibrated on 2026-12-02 (scripts/calibrate_fit.py, 3 analyses per posting, one CV):
+# postings that fit scored 58-83, postings that don't scored 15-22, and a posting's score
+# varied by 10-16 points between runs. 40 sits midway, leaving ~18 points of margin on
+# each side. (One run scored 1/100 on a posting that otherwise scored 78-83: a scale
+# mix-up with the 0-1 search similarities, now ruled out in the prompt and schema.)
+FIT_WARNING_BELOW = 40
+
+
+def is_low_fit(fit_score: int) -> bool:
+    return fit_score < FIT_WARNING_BELOW
+
+
+def low_fit_warning(fit_score: int) -> str:
+    return (
+        f"This job looks like a poor fit ({fit_score}/100, below {FIT_WARNING_BELOW}). "
+        "The edits can only reword what your CV already shows."
+    )
+
+
 class JobAnalysis(BaseModel):
     """How well the CV fits the job, requirement by requirement."""
 
     model_config = ConfigDict(extra="forbid")
 
     findings: list[RequirementFinding]
-    fit_score: int  # 0-100
+    fit_score: int = Field(
+        description="Overall fit as a whole number from 0 to 100 (a percentage, not 0-1)."
+    )
     fit_reasoning: str
 
     @field_validator("fit_score")
@@ -87,7 +109,8 @@ Classify every requirement:
 
 The note says in one sentence what the evidence shows or what is missing.
 
-Then score the overall fit from 0 to 100: required skills and qualifications weigh most,
+Then score the overall fit as a whole number from 0 to 100 (a percentage; not on the 0-1
+scale of the search similarity scores): required skills and qualifications weigh most,
 nice-to-haves least. 80-100: meets nearly all requirements. 50-79: meets the core with
 some gaps. Below 50: misses core requirements, e.g. years of experience or a key skill.
 fit_reasoning explains the score in two or three sentences.

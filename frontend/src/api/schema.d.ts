@@ -448,7 +448,10 @@ export interface components {
             findings: components["schemas"]["RequirementFinding"][];
             /** Fit Reasoning */
             fit_reasoning: string;
-            /** Fit Score */
+            /**
+             * Fit Score
+             * @description Overall fit as a whole number from 0 to 100 (a percentage, not 0-1).
+             */
             fit_score: number;
         };
         /** KeyDeleted */
@@ -572,6 +575,11 @@ export interface components {
             dropped: components["schemas"]["DroppedEdit"][];
             /** Entries */
             entries: components["schemas"]["DiffEntry"][];
+            /**
+             * Low Fit
+             * @default false
+             */
+            low_fit: boolean;
             plan: components["schemas"]["EditPlan"];
             /** Plan Problems */
             plan_problems: components["schemas"]["Problem"][];

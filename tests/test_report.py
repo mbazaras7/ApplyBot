@@ -7,7 +7,7 @@ from fakes import ANALYSIS
 from applybot.agent.state import ReviewRound
 from applybot.latex.compiler import CompileResult
 from applybot.latex.parser import parse
-from applybot.tools.analyse import JobAnalysis
+from applybot.tools.analyse import FIT_WARNING_BELOW, JobAnalysis
 from applybot.tools.extract_job import JobPosting
 from applybot.tools.generate_edits import Edit, EditPlan
 from applybot.tools.report import build_report, introduced_words
@@ -123,3 +123,17 @@ def test_table_cells_escape_pipes() -> None:
 def test_introduced_words_ignore_other_forms() -> None:
     assert introduced_words("Tested and deployed services", "Testing and deploying services") == []
     assert introduced_words("Wrote tests", "Wrote integration tests") == ["integration"]
+
+
+def low_fit_analysis() -> JobAnalysis:
+    return JobAnalysis.model_validate({**ANALYSIS, "fit_score": FIT_WARNING_BELOW - 1})
+
+
+def test_low_fit_is_flagged_at_the_top() -> None:
+    text = report(analysis=low_fit_analysis())
+    warning = text.index("**Warning:** This job looks like a poor fit")
+    assert text.index("## Fit:") < warning < text.index("Strong Python")
+
+
+def test_no_warning_for_a_good_fit() -> None:
+    assert "poor fit" not in report()
