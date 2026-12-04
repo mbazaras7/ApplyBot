@@ -2,11 +2,11 @@
 // check / approve / reject. Data comes from hooks; this file only lays it out and keeps
 // the drafts (your unsent text) in local state.
 
-import { Check, ShieldCheck, X } from 'lucide-react'
+import { Check, ShieldCheck, TriangleAlert, X } from 'lucide-react'
 import { useState } from 'react'
 
 import type { ReviewRequest } from '@/api/keys'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useDecide, useReview } from '@/hooks/runs'
@@ -21,6 +21,7 @@ import {
 import { BlockEditor } from './BlockEditor'
 import { FitSummary } from './FitSummary'
 import { PreviewPane } from './PreviewPane'
+import { RejectedSuggestions } from './RejectedSuggestions'
 
 export function ReviewScreen({ runId }: { runId: number }) {
   const review = useReview(runId, true)
@@ -50,6 +51,16 @@ function ReviewEditor({ runId, review }: { runId: number; review: ReviewRequest 
 
   return (
     <div className="flex flex-col gap-6">
+      {review.low_fit && review.analysis && (
+        <Alert variant="destructive">
+          <TriangleAlert className="size-4" />
+          <AlertTitle>This job looks like a poor fit ({review.analysis.fit_score}/100)</AlertTitle>
+          <AlertDescription>
+            The edits can only reword what your CV already shows, so they won't close the gaps.
+            You can still review and use them.
+          </AlertDescription>
+        </Alert>
+      )}
       {review.analysis && <FitSummary analysis={review.analysis} />}
 
       <div className="grid gap-6 xl:grid-cols-2">
@@ -74,6 +85,11 @@ function ReviewEditor({ runId, review }: { runId: number; review: ReviewRequest 
               ))}
             </div>
           ))}
+          <RejectedSuggestions
+            review={review}
+            drafts={drafts}
+            onUse={(blockId, text) => setDrafts((current) => ({ ...current, [blockId]: text }))}
+          />
         </section>
 
         <section className="flex flex-col gap-3 xl:sticky xl:top-4 xl:self-start" aria-label="Preview">

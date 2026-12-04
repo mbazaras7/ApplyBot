@@ -44,3 +44,11 @@ it('falls back to the edited blocks for reviews without a block list', () => {
   expect(old.map((block) => block.block_id)).toEqual(['exp.acme.1'])
   expect(old[0].text).toBe(REVIEW.entries[0].old)
 })
+
+it('records why a rejected suggestion you used was rejected', () => {
+  const [rejected] = REVIEW.dropped
+  const plan = planFromDrafts(REVIEW, { ...plannedTexts(REVIEW), 'exp.acme.2': rejected.edit.new_text })
+  expect(plan.edits.find((edit) => edit.block_id === 'exp.acme.2')?.rationale).toBe(
+    'Mirrors the Kubernetes requirement. (used despite: new skill not in your CV: Kubernetes)',
+  )
+})
