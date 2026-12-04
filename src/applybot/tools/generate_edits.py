@@ -87,6 +87,8 @@ Truthfulness comes first. The CV must stay an accurate account of this person:
 Format:
 - Keep each rewritten bullet within 20% of its original length, so the CV keeps its
   page count.
+- The summary (summary.1) may be rewritten completely to target the job, within 40% of
+  its original length.
 - Skills lines (blocks starting with skills.) may only be reordered, putting the
   items most relevant to the job first. Keep every item and its exact spelling, and
   keep the comma-separated format.

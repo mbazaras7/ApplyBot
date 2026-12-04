@@ -24,6 +24,7 @@ from applybot.tools.generate_edits import Edit, EditPlan
 
 MAX_RETRIES = 2
 LENGTH_TOLERANCE = 0.20
+SUMMARY_TOLERANCE = 0.40
 # An edit is "small" if it changes at most this many words, or keeps this share of them.
 NOOP_MAX_CHANGED_WORDS = 3
 NOOP_KEPT_SHARE = 0.85
@@ -204,11 +205,12 @@ def check_length(edit: Edit, block: Block) -> list[Problem]:
     if block.kind == "skills_line" or not block.text:
         return []
     change = (len(edit.new_text) - len(block.text)) / len(block.text)
-    if abs(change) <= LENGTH_TOLERANCE:
+    limit = SUMMARY_TOLERANCE if block.kind == "summary" else LENGTH_TOLERANCE
+    if abs(change) <= limit:
         return []
     message = (
         f"length changed by {change:+.0%} ({len(block.text)} -> {len(edit.new_text)} "
-        f"characters); keep it within {LENGTH_TOLERANCE:.0%}"
+        f"characters); keep it within {limit:.0%}"
     )
     return [Problem(block_id=edit.block_id, rule="length", message=message)]
 
