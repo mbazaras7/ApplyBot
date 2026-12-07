@@ -69,3 +69,24 @@ def test_openapi_schema_describes_the_api() -> None:
     schema = openapi_schema()
     assert {"/runs", "/profile", "/profile/facts/{fact_id}", "/settings"} <= schema["paths"].keys()
     assert "ProfileView" in schema["components"]["schemas"]
+
+
+def test_bridge_returns_the_chosen_folder() -> None:
+    class FakeWindow:
+        def __init__(self, chosen: list[str] | None) -> None:
+            self.chosen = chosen
+            self.dialogs: list[object] = []
+
+        def create_file_dialog(self, dialog_type: object) -> list[str] | None:
+            self.dialogs.append(dialog_type)
+            return self.chosen
+
+    import webview
+
+    bridge = desktop.DesktopBridge()
+    bridge.window = FakeWindow(["C:/Users/me/Documents"])
+    assert bridge.choose_folder() == "C:/Users/me/Documents"
+    assert bridge.window.dialogs == [webview.FileDialog.FOLDER]
+
+    bridge.window = FakeWindow(None)  # cancelled
+    assert bridge.choose_folder() is None

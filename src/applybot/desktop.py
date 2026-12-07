@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
@@ -44,11 +45,30 @@ def free_port() -> int:
         return port
 
 
+class DesktopBridge:
+    """Python methods the page can call as `window.pywebview.api.<name>()` (pywebview's
+    js_api), for things a web page can't do itself, like a native folder picker. Only the
+    window ApplyBot opens has it; in a normal browser it doesn't exist."""
+
+    def __init__(self) -> None:
+        self.window: Any = None  # set once the window exists
+
+    def choose_folder(self) -> str | None:
+        """Windows' folder picker; the chosen folder, or None if cancelled."""
+        import webview
+
+        chosen = self.window.create_file_dialog(webview.FileDialog.FOLDER)
+        return chosen[0] if chosen else None
+
+
 def open_window(url: str, folder: Path) -> None:
     """Open the app's window on `url` and wait until the user closes it."""
     import webview  # imported here: only `applybot app` needs it
 
-    webview.create_window("ApplyBot", url, width=1200, height=800, min_size=(900, 600))
+    bridge = DesktopBridge()
+    bridge.window = webview.create_window(
+        "ApplyBot", url, width=1200, height=800, min_size=(900, 600), js_api=bridge
+    )
     # The window's browser data (e.g. remembered UI settings) lives in the data folder.
     webview.start(private_mode=False, storage_path=str(folder / "webview"))
 
