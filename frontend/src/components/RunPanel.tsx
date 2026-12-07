@@ -1,46 +1,13 @@
-import { FileDown, LoaderCircle } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { LoaderCircle } from 'lucide-react'
 
 import { ReviewScreen } from '@/components/review/ReviewScreen'
+import { TailoredPdf } from '@/components/TailoredPdf'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { useTailoredPdf } from '@/hooks/runs'
-import { useRun, type RunDetail } from '@/hooks/useRun'
+import { useRun } from '@/hooks/useRun'
+import { STATUS_LABELS } from '@/lib/runStatus'
 
-const STATUS_LABELS: Record<RunDetail['status'], string> = {
-  queued: 'Waiting to start',
-  running: 'Working',
-  awaiting_review: 'Ready for review',
-  completed: 'Done',
-  compile_failed: "Approved, but the PDF didn't compile",
-  failed: 'Failed',
-}
-
-/** The finished CV, shown in the window (WebView2 has a PDF viewer built in). */
-function TailoredPdf({ runId }: { runId: number }) {
-  const [url, setUrl] = useState<string | null>(null)
-  const load = useTailoredPdf(runId)
-  useEffect(() => () => {
-    if (url) URL.revokeObjectURL(url) // free the PDF's memory when it's no longer shown
-  }, [url])
-
-  if (url) return <iframe title="Tailored CV" src={url} className="h-[70vh] w-full rounded-lg border" />
-  return (
-    <div className="flex flex-col gap-2">
-      <Button className="w-fit" disabled={load.isPending} onClick={() => load.mutate(undefined, { onSuccess: (blob) => setUrl(URL.createObjectURL(blob)) })}>
-        <FileDown className="size-4" />
-        Show the tailored CV
-      </Button>
-      {load.isError && (
-        <Alert variant="destructive">
-          <AlertDescription>{load.error.message}</AlertDescription>
-        </Alert>
-      )}
-    </div>
-  )
-}
 
 export function RunPanel({ runId }: { runId: number }) {
   const run = useRun(runId)
