@@ -13,6 +13,7 @@ export type Decision = Schemas['ReviewDecision']
 export type EditPlan = Schemas['EditPlan']
 export type ReviewBlock = Schemas['ReviewBlock']
 export type Problem = Schemas['Problem']
+export type RunSummary = Schemas['RunSummary']
 
 export const FACT_KINDS: { value: FactKind; label: string }[] = [
   { value: 'experience', label: 'Experience' },
@@ -26,6 +27,7 @@ export const keys = {
   profile: ['profile'] as const,
   settings: ['settings'] as const,
   models: ['models'] as const,
+  runs: ['runs'] as const, // the history list
   run: (id: number) => ['run', id] as const,
   review: (id: number) => ['review', id] as const,
 }
