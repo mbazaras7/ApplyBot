@@ -4,11 +4,17 @@ import { useSettings } from '@/hooks/settings'
 import { Sidebar, type Page } from '@/components/Sidebar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { History } from '@/pages/History'
 import { NewRun } from '@/pages/NewRun'
 import { Profile } from '@/pages/Profile'
 import { Settings } from '@/pages/Settings'
 
-const TITLES: Record<Page, string> = { new: 'New run', profile: 'Profile', settings: 'Settings' }
+const TITLES: Record<Page, string> = {
+  new: 'New run',
+  profile: 'Profile',
+  history: 'History',
+  settings: 'Settings',
+}
 
 /** Shown until there's an API key and a model, since nothing can run without them. */
 function SetupBanner({ onOpenSettings }: { onOpenSettings: () => void }) {
@@ -40,6 +46,7 @@ export default function App() {
           <NewRun runId={runId} onStarted={setRunId} onOpenProfile={() => setPage('profile')} />
         )}
         {page === 'profile' && <Profile />}
+        {page === 'history' && <History />}
         {page === 'settings' && <Settings />}
       </main>
     </div>
