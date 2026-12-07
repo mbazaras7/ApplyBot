@@ -11,6 +11,8 @@ waiting for review can be picked up again after a restart.
 """
 
 import logging
+import re
+import shutil
 import tempfile
 import uuid
 from collections.abc import Callable
@@ -70,6 +72,10 @@ class RunNotFoundError(LookupError):
 
 class RunStateError(RuntimeError):
     """The run isn't in a state that allows this (e.g. a decision while it's running)."""
+
+
+class ExportError(ValueError):
+    """The run's files couldn't be exported to the chosen folder."""
 
 
 class PreviewError(ValueError):
@@ -254,6 +260,44 @@ class RunManager:
         self.store.update_run(run_id, status=RunStatus.queued)
         self.executor.submit(self.work, run_id, run.thread_id, Command(resume=decision))
 
+    def delete(self, run_id: int) -> None:
+        """Delete a run: its history row, its saved state and its run folder.
+
+        Not while it's queued or running (the worker is using it). The folder is removed
+        only if it's inside this manager's runs folder, so a stored path can never make
+        ApplyBot delete anything else.
+        """
+        run = self.get(run_id)
+        if run.status in (RunStatus.queued, RunStatus.running):
+            raise RunStateError(f"Run {run_id} is still running; wait for it to stop first.")
+        with sqlite_checkpointer(self.checkpoints) as saver:
+            saver.delete_thread(run.thread_id)  # the ~2 MB of saved graph state
+        if run.run_dir and is_inside(Path(run.run_dir), self.out_root):
+            shutil.rmtree(run.run_dir, ignore_errors=True)
+        self.store.delete_run(run_id)
+
+    def export(self, run_id: int, folder: Path) -> list[Path]:
+        """Copy a finished run's tailored PDF, LaTeX and report into `folder`, named after
+        the job, without overwriting anything already there."""
+        run = self.get(run_id)
+        files = [
+            (".pdf", run.tailored_pdf),
+            (".tex", run.tailored_tex.encode("utf-8") if run.tailored_tex else None),
+            (" - report.md", run.report_md.encode("utf-8") if run.report_md else None),
+        ]
+        if all(data is None for _, data in files):
+            raise RunNotFoundError(f"Run {run_id} has no finished files to export.")
+        if not folder.is_dir():
+            raise ExportError(f"No such folder: {folder}")
+        name = export_name(run)
+        written = []
+        for suffix, data in files:
+            if data is not None:
+                path = free_path(folder, name, suffix)
+                path.write_bytes(data)
+                written.append(path)
+        return written
+
     def awaiting_review(self, run_id: int) -> Run:
         run = self.get(run_id)
         if run.status != RunStatus.awaiting_review:
@@ -277,3 +321,24 @@ class RunManager:
         except Exception as error:  # a background thread has nobody to raise to
             log.exception("Run %s failed", run_id)
             record_failure(self.store, run_id, error)
+
+
+def is_inside(path: Path, folder: Path) -> bool:
+    return path.resolve().is_relative_to(folder.resolve())
+
+
+def export_name(run: Run) -> str:
+    """ "Ryanair - Graduate Engineer", without characters Windows doesn't allow in names."""
+    parts = [part for part in (run.company, run.title) if part]
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", " - ".join(parts)).strip(" .")
+    return name or f"ApplyBot run {run.id}"
+
+
+def free_path(folder: Path, name: str, suffix: str) -> Path:
+    """`folder/name+suffix`, or `name (2)+suffix`, `(3)`... if that's taken."""
+    path = folder / f"{name}{suffix}"
+    number = 2
+    while path.exists():
+        path = folder / f"{name} ({number}){suffix}"
+        number += 1
+    return path

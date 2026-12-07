@@ -2,7 +2,9 @@
 
 import os
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 from fakes import (
@@ -14,17 +16,22 @@ from fakes import (
     ManualExecutor,
     ScriptedLLM,
 )
+from langchain_core.runnables import RunnableConfig
 
+from applybot.agent.graph import sqlite_checkpointer
 from applybot.agent.state import ReviewDecision
 from applybot.llm.client import LLMClient, LLMConfigError
 from applybot.service.runs import (
+    ExportError,
     PreviewError,
     RunInputs,
     RunManager,
     RunNotFoundError,
     RunStateError,
+    export_name,
+    graph_config,
 )
-from applybot.storage.models import RunStatus
+from applybot.storage.models import Run, RunStatus
 from applybot.tools.analyse import FIT_WARNING_BELOW
 from applybot.tools.generate_edits import Edit, EditPlan
 
@@ -230,3 +237,103 @@ def test_review_does_not_flag_a_good_fit(tmp_path: Path) -> None:
     manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME]]))
     assert manager.review(manager.submit(INPUTS)).low_fit is False  # the fake scores 64
     manager.close()
+
+
+# --- Deleting and exporting runs (Milestone 12) --------------------------------------------
+
+
+def completed_run(tmp_path: Path) -> tuple[RunManager, int]:
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME]]))
+    run_id = manager.submit(INPUTS)
+    manager.decide(run_id, ReviewDecision(action="approve"))
+    assert manager.get(run_id).status == RunStatus.completed
+    return manager, run_id
+
+
+def saved_state_exists(manager: RunManager, thread_id: str) -> bool:
+    with sqlite_checkpointer(manager.checkpoints) as saver:
+        return saver.get_tuple(cast(RunnableConfig, graph_config(thread_id))) is not None
+
+
+def test_delete_removes_the_row_the_saved_state_and_the_folder(tmp_path: Path) -> None:
+    manager, run_id = completed_run(tmp_path)
+    run = manager.get(run_id)
+    assert run.run_dir and Path(run.run_dir).is_dir()
+    assert saved_state_exists(manager, run.thread_id)
+
+    manager.delete(run_id)
+
+    with pytest.raises(RunNotFoundError):
+        manager.get(run_id)
+    assert not Path(run.run_dir).exists()
+    assert not saved_state_exists(manager, run.thread_id)
+    manager.close()
+
+
+def test_delete_refuses_a_run_that_is_still_working(tmp_path: Path) -> None:
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME]]), ManualExecutor())
+    run_id = manager.submit(INPUTS)  # queued: the worker hasn't run it yet
+    with pytest.raises(RunStateError, match="still running"):
+        manager.delete(run_id)
+    assert manager.get(run_id).status == RunStatus.queued
+    manager.close()
+
+
+def test_delete_never_touches_a_folder_outside_the_runs_folder(tmp_path: Path) -> None:
+    manager, run_id = completed_run(tmp_path)
+    elsewhere = tmp_path / "my documents"
+    elsewhere.mkdir()
+    manager.store.update_run(run_id, run_dir=str(elsewhere))  # e.g. a corrupted path
+    manager.delete(run_id)
+    assert elsewhere.is_dir()
+    manager.close()
+
+
+def test_export_writes_the_files_named_after_the_job(tmp_path: Path) -> None:
+    manager, run_id = completed_run(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    files = manager.export(run_id, out)
+    names = sorted(path.name for path in files)
+    assert names == [
+        "Initech Ltd - Backend Engineer - report.md",
+        "Initech Ltd - Backend Engineer.tex",
+    ]
+    assert GOOD_ACME["new_text"] in (out / "Initech Ltd - Backend Engineer.tex").read_text(
+        encoding="utf-8"
+    )
+    manager.close()
+
+
+def test_export_never_overwrites(tmp_path: Path) -> None:
+    manager, run_id = completed_run(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    manager.export(run_id, out)
+    second = manager.export(run_id, out)
+    assert sorted(path.name for path in second) == [
+        "Initech Ltd - Backend Engineer (2) - report.md",
+        "Initech Ltd - Backend Engineer (2).tex",
+    ]
+    manager.close()
+
+
+def test_export_needs_a_finished_run_and_a_real_folder(tmp_path: Path) -> None:
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME]]))
+    waiting = manager.submit(INPUTS)  # awaiting review: no tailored files yet
+    with pytest.raises(RunNotFoundError, match="no finished files"):
+        manager.export(waiting, tmp_path)
+    manager.decide(waiting, ReviewDecision(action="approve"))
+    with pytest.raises(ExportError, match="No such folder"):
+        manager.export(waiting, tmp_path / "missing")
+    manager.close()
+
+
+def test_export_name_is_safe_for_windows() -> None:
+    run = Run(
+        id=7, thread_id="t", created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
+        cv_id=1, company='Acme: R/D <EU>', title='Dev? "Python" |',
+    )  # fmt: skip
+    assert export_name(run) == "Acme RD EU - Dev Python"
+    run.company = run.title = None
+    assert export_name(run) == "ApplyBot run 7"
