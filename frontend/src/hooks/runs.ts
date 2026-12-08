@@ -1,16 +1,25 @@
 // Starting a run, its review and its result. (A run's progress is `useRun`.)
 // No markup here, so the phone app can use these hooks unchanged.
 
-import { useMutation, useQuery, useQueryClient, type UseMutationResult } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseMutationResult,
+  type UseQueryResult,
+} from '@tanstack/react-query'
 
 import { api, fetchBlob, sendForm, unwrap, type Schemas } from '@/api/client'
-import { keys, type Decision, type EditPlan } from '@/api/keys'
+import { keys, type Decision, type EditPlan, type RunSummary } from '@/api/keys'
 
 /** Start tailoring the profile's CV to a job. `form` holds one of job_url, job_file or
  * job_text (see lib/jobForm.ts). */
 export function useStartRun() {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (form: FormData) => sendForm<Schemas['RunCreated']>('POST', '/runs', form),
+    // A new run belongs in the history straight away.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.runs }),
   })
 }
 
@@ -49,16 +58,6 @@ export function useTailoredPdf(runId: number) {
 
 /**
  * Compile the CV with `plan`'s edits and get the PDF back, without changing the run.
- *
- * The review screen calls `preview.mutate(plan)` when you click "Update preview". It's a
- * mutation (not a query) because it's a POST that only happens when asked.
- *
- * - Request: POST /runs/{run_id}/preview, with `runId` as the path parameter and the plan
- *   as the JSON body: the same shape as `useDecide` above.
- * - Response: the PDF as a Blob. Like `useTailoredPdf`, but through `api.POST`, which
- *   reads responses as JSON unless told otherwise: look up openapi-fetch's `parseAs`.
- * - Errors: `unwrap` turns them into an ApiError with the server's message, and keeps the
- *   body, so the screen can list a 422's problems from `error.body`.
  */
 export function usePreview(runId: number): UseMutationResult<Blob, Error, EditPlan> {
   return useMutation(({
@@ -71,4 +70,54 @@ export function usePreview(runId: number): UseMutationResult<Blob, Error, EditPl
         })
       )
   }))
+}
+
+/**
+ * The history: every run, newest first (GET /runs), as RunSummary rows.
+ */
+export function useRuns(): UseQueryResult<RunSummary[]> {
+  return useQuery({ queryKey: keys.runs, queryFn: async() => unwrap(await api.GET('/runs'))})
+}
+
+/** Delete a run (its history row, saved state and run folder); the list refreshes. */
+export function useDeleteRun() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (runId: number) => {
+      const result = await api.DELETE('/runs/{run_id}', { params: { path: { run_id: runId } } })
+      if (!result.response.ok) unwrap(result) // throws the server's message
+    },
+    onSuccess: async (_, runId) => {
+      queryClient.removeQueries({ queryKey: keys.run(runId) })
+      await queryClient.invalidateQueries({ queryKey: keys.runs })
+    },
+  })
+}
+
+/** Save a finished run's PDF, LaTeX and report into a folder; returns the files written. */
+export function useExportRun(runId: number) {
+  return useMutation({
+    mutationFn: async (folder: string) =>
+      unwrap(
+        await api.POST('/runs/{run_id}/export', {
+          params: { path: { run_id: runId } },
+          body: { folder },
+        }),
+      ),
+  })
+}
+
+/** A finished run's report, as Markdown text; only asked for once the run has one. */
+export function useReport(runId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ['report', runId],
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/runs/{run_id}/report', {
+          params: { path: { run_id: runId } },
+          parseAs: 'text',
+        }),
+      ) as string,
+    enabled,
+  })
 }

@@ -85,6 +85,14 @@ class SettingsUpdate(BaseModel):
     api_key: SecretStr | None = None
 
 
+class ExportRequest(BaseModel):
+    folder: str  # an existing folder on this computer
+
+
+class ExportResult(BaseModel):
+    files: list[str]  # the paths written
+
+
 class KeyDeleted(BaseModel):
     deleted: bool
 

@@ -23,6 +23,8 @@ from applybot.api.schemas import (
     Accepted,
     CvSummary,
     ErrorDetail,
+    ExportRequest,
+    ExportResult,
     FactIn,
     FactView,
     InstructionsUpdate,
@@ -40,6 +42,7 @@ from applybot.review.diff import ReviewRequest
 from applybot.service.keychain import KeychainError, delete_api_key, save_api_key
 from applybot.service.profile import facts_text
 from applybot.service.runs import (
+    ExportError,
     PreviewError,
     RunInputs,
     RunManager,
@@ -136,6 +139,10 @@ def create_app(
     @app.exception_handler(RunStateError)
     def conflict(request: Request, error: RunStateError) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=status.HTTP_409_CONFLICT)
+
+    @app.exception_handler(ExportError)
+    def export_failed(request: Request, error: ExportError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=status.HTTP_400_BAD_REQUEST)
 
     @app.exception_handler(InvalidKeyError)
     def invalid_key(request: Request, error: InvalidKeyError) -> JSONResponse:
@@ -289,6 +296,26 @@ def create_app(
         if report is None:
             raise not_ready(run_id, "report")
         return PlainTextResponse(report, media_type="text/markdown")
+
+    @app.delete(
+        "/runs/{run_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["runs"],
+        summary="Delete a run, its saved state and its run folder",
+        responses={404: ERROR, 409: ERROR},
+    )
+    def delete_run(run_id: int) -> None:
+        manager.delete(run_id)
+
+    @app.post(
+        "/runs/{run_id}/export",
+        tags=["runs"],
+        summary="Save the tailored PDF, LaTeX and report into a folder",
+        responses={400: ERROR, 404: ERROR},
+    )
+    def export_run(run_id: int, request: ExportRequest) -> ExportResult:
+        files = manager.export(run_id, Path(request.folder))
+        return ExportResult(files=[str(path) for path in files])
 
     def settings_view() -> SettingsView:
         key, source = resolve_api_key()

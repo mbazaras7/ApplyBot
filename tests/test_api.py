@@ -412,3 +412,34 @@ def test_every_route_is_documented(client: TestClient) -> None:
     preview = paths["/runs/{run_id}/preview"]["post"]["responses"]
     assert {"200", "409", "422", "503"} <= preview.keys()
     assert "application/pdf" in preview["200"]["content"]
+
+
+# --- Deleting and exporting runs (Milestone 12) --------------------------------------------
+
+
+def test_delete_a_run(client: TestClient) -> None:
+    run_id = start(client)
+    client.post(f"/runs/{run_id}/decision", json={"action": "approve"})
+    assert client.delete(f"/runs/{run_id}").status_code == 204
+    assert client.get(f"/runs/{run_id}").status_code == 404
+    assert client.delete(f"/runs/{run_id}").status_code == 404
+    assert client.get("/runs").json() == []
+
+
+def test_export_a_run(client: TestClient, tmp_path: Path) -> None:
+    run_id = start(client)
+    out = tmp_path / "exported"
+    out.mkdir()
+    assert client.post(f"/runs/{run_id}/export", json={"folder": str(out)}).status_code == 404
+
+    client.post(f"/runs/{run_id}/decision", json={"action": "approve"})
+    response = client.post(f"/runs/{run_id}/export", json={"folder": str(out)})
+    assert response.status_code == 200
+    assert sorted(Path(path).name for path in response.json()["files"]) == [
+        "Initech Ltd - Backend Engineer - report.md",
+        "Initech Ltd - Backend Engineer.tex",
+    ]
+
+    missing = client.post(f"/runs/{run_id}/export", json={"folder": str(tmp_path / "nope")})
+    assert missing.status_code == 400
+    assert "No such folder" in missing.json()["detail"]

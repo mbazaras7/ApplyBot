@@ -69,6 +69,16 @@ class HistoryStore:
             session.add(run)
             session.commit()
 
+    def delete_run(self, run_id: int) -> bool:
+        """Remove a run's row. True if there was one. (Its CV stays: other runs share it.)"""
+        with self.session() as session:
+            run = session.get(Run, run_id)
+            if run is None:
+                return False
+            session.delete(run)
+            session.commit()
+            return True
+
     def get_run(self, run_id: int) -> Run | None:
         with self.session() as session:
             return session.get(Run, run_id)

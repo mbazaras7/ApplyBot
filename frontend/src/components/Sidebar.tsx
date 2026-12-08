@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
-export type Page = 'new' | 'profile' | 'settings'
+export type Page = 'new' | 'profile' | 'history' | 'settings'
 
 function Item(props: {
   icon: ReactNode
@@ -48,7 +48,12 @@ export function Sidebar({ page, onChange }: { page: Page; onChange: (page: Page)
         active={page === 'profile'}
         onClick={() => onChange('profile')}
       />
-      <Item icon={<History className="size-4" />} label="History" disabled hint="Coming soon" />
+      <Item
+        icon={<History className="size-4" />}
+        label="History"
+        active={page === 'history'}
+        onClick={() => onChange('history')}
+      />
       <Item
         icon={<Settings className="size-4" />}
         label="Settings"

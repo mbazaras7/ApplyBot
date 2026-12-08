@@ -69,3 +69,32 @@ def test_openapi_schema_describes_the_api() -> None:
     schema = openapi_schema()
     assert {"/runs", "/profile", "/profile/facts/{fact_id}", "/settings"} <= schema["paths"].keys()
     assert "ProfileView" in schema["components"]["schemas"]
+
+
+def test_bridge_returns_the_chosen_folder() -> None:
+    class FakeWindow:
+        def __init__(self, chosen: list[str] | None) -> None:
+            self.chosen = chosen
+            self.dialogs: list[object] = []
+
+        def create_file_dialog(self, dialog_type: object) -> list[str] | None:
+            self.dialogs.append(dialog_type)
+            return self.chosen
+
+    import webview
+
+    bridge = desktop.DesktopBridge()
+    bridge._window = FakeWindow(["C:/Users/me/Documents"])
+    assert bridge.choose_folder() == "C:/Users/me/Documents"
+    assert bridge._window.dialogs == [webview.FileDialog.FOLDER]
+
+    bridge._window = FakeWindow(None)  # cancelled
+    assert bridge.choose_folder() is None
+
+
+def test_bridge_exposes_only_its_methods() -> None:
+    # pywebview hands the page every public attribute of the bridge and walks into each one.
+    # A public window attribute made it walk the window's native objects, flooding the console.
+    bridge = desktop.DesktopBridge()
+    bridge._window = object()
+    assert [name for name in dir(bridge) if not name.startswith("_")] == ["choose_folder"]
