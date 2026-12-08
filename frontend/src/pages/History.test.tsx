@@ -136,3 +136,18 @@ it('has no Save button outside the desktop window', async () => {
   await screen.findByRole('button', { name: 'Delete run' })
   expect(screen.queryByRole('button', { name: 'Save files…' })).toBeNull()
 })
+
+it('says the company is missing only while the job is still being read', async () => {
+  fakeApi({
+    'GET /runs': {
+      json: [
+        { ...summary(2, 'x', 'running'), company: null, title: null },
+        { ...summary(1, 'x', 'awaiting_review'), company: null },
+      ],
+    },
+  })
+  renderWithClient(<History />)
+  const list = await screen.findByRole('list', { name: 'Runs' })
+  expect(within(list).getByText('Reading the job…')).toBeInTheDocument()
+  expect(within(list).getByText('Company not named')).toBeInTheDocument()
+})

@@ -7,6 +7,11 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { STATUS_LABELS } from '@/lib/runStatus'
 
+/** No company yet: the job is still being read, or the posting never named one. */
+function companyMissing(status: RunSummary['status']): string {
+  return status === 'queued' || status === 'running' ? 'Reading the job…' : 'Company not named'
+}
+
 /** Runs, newest first, filtered by a search box (company or role). */
 export function HistoryList(props: {
   runs: RunSummary[]
@@ -15,8 +20,9 @@ export function HistoryList(props: {
 }) {
   const [search, setSearch] = useState('')
   const term = search.trim().toLowerCase()
-  const shown = props.runs.filter((run) =>
-    [run.company, run.title].some((text) => text?.toLowerCase().includes(term)),
+  // An empty search shows every run, including one too new to have a company or title.
+  const shown = props.runs.filter(
+    (run) => term === '' || [run.company, run.title].some((text) => text?.toLowerCase().includes(term)),
   )
 
   return (
@@ -49,7 +55,7 @@ export function HistoryList(props: {
                 props.selected === run.id && 'border-primary bg-accent',
               )}
             >
-              <span className="font-medium">{run.company ?? 'Reading the job…'}</span>
+              <span className="font-medium">{run.company ?? companyMissing(run.status)}</span>
               <span className="text-muted-foreground">{run.title ?? `Run ${run.id}`}</span>
               <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 {new Date(run.created_at).toLocaleDateString()}
