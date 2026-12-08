@@ -1,11 +1,19 @@
-"""Compile a .tex file to PDF with Tectonic (or latexmk as a fallback)."""
+"""Compile a .tex file to PDF with Tectonic (or latexmk as a fallback).
 
+The Tectonic shipped with the packaged app comes first, then one installed on this
+computer, then latexmk.
+"""
+
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
 from pydantic import BaseModel
 from pypdf import PdfReader
+
+from applybot.bundle import TECTONIC, TECTONIC_CACHE, bundled
+from applybot.storage.paths import data_dir
 
 TIMEOUT_SECONDS = 180
 
@@ -31,8 +39,34 @@ class CompileResult(BaseModel):
     page_count: int | None = None
 
 
+def tex_cache() -> Path:
+    """The bundled Tectonic's LaTeX package cache: in the data folder, seeded once from the
+    packages shipped with the app. It's copied rather than used in place because Tectonic
+    writes to its cache (a CV may need a package the sample didn't), and the install folder
+    may be read-only."""
+    cache = data_dir() / "tectonic-cache"
+    shipped = bundled(TECTONIC_CACHE)
+    if shipped and not cache.exists():
+        # Copy to a temporary name first, so an interrupted copy is never mistaken for a
+        # finished one next time.
+        partial = cache.with_name("tectonic-cache.partial")
+        shutil.rmtree(partial, ignore_errors=True)
+        shutil.copytree(shipped, partial)
+        partial.rename(cache)
+    return cache
+
+
+def _environment() -> dict[str, str] | None:
+    """Environment for the compiler: the bundled Tectonic is pointed at `tex_cache()`; a
+    Tectonic or latexmk installed on this computer keeps its own (None: unchanged)."""
+    if bundled(TECTONIC) is None:
+        return None
+    return {**os.environ, "TECTONIC_CACHE_DIR": str(tex_cache())}
+
+
 def _command(tex_name: str, out_dir: Path) -> list[str]:
-    tectonic = shutil.which("tectonic")
+    shipped = bundled(TECTONIC)
+    tectonic = str(shipped) if shipped else shutil.which("tectonic")
     if tectonic:
         return [tectonic, "--keep-logs", "--outdir", str(out_dir), tex_name]
     latexmk = shutil.which("latexmk")
@@ -66,6 +100,7 @@ def compile_tex(tex_path: Path, out_dir: Path | None = None) -> CompileResult:
         proc = subprocess.run(
             _command(wrapper.name, out_dir),
             cwd=tex_path.parent,
+            env=_environment(),
             capture_output=True,
             text=True,
             encoding="utf-8",

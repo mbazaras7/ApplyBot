@@ -12,6 +12,7 @@ from typing import Any, Literal, Protocol
 import numpy as np
 from pydantic import BaseModel
 
+from applybot.bundle import FASTEMBED, bundled
 from applybot.latex.models import CVDocument
 
 MODEL_NAME = "BAAI/bge-small-en-v1.5"  # small (384 numbers per text), runs locally
@@ -25,18 +26,25 @@ class Embedder(Protocol):
 
 
 class FastEmbedder:
-    """`Embedder` using fastembed. The model downloads once (~65 MB) on first use."""
+    """`Embedder` using fastembed. The packaged app ships the model; from the repo it
+    downloads once (~65 MB) on first use."""
 
-    def __init__(self, model_name: str = MODEL_NAME, cache_dir: Path = CACHE_DIR) -> None:
+    def __init__(self, model_name: str = MODEL_NAME, cache_dir: Path | None = None) -> None:
         self.model_name = model_name
-        self.cache_dir = cache_dir
+        # The packaged app ships the model; it's only read, so no network is needed and
+        # fastembed needn't check for a newer copy (which takes seconds, or fails offline).
+        shipped = bundled(FASTEMBED)
+        self.cache_dir = cache_dir or shipped or CACHE_DIR
+        self.local_only = cache_dir is None and shipped is not None
         self._model: Any = None
 
     def model(self) -> Any:
         if self._model is None:
             from fastembed import TextEmbedding  # imported here: loading it is slow
 
-            self._model = TextEmbedding(self.model_name, cache_dir=str(self.cache_dir))
+            self._model = TextEmbedding(
+                self.model_name, cache_dir=str(self.cache_dir), local_files_only=self.local_only
+            )
         return self._model
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:

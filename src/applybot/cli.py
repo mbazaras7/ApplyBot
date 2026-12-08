@@ -188,6 +188,23 @@ def desktop_app() -> None:
     run_app(data_dir())
 
 
+@app.command()
+def check() -> None:
+    """Check that everything ApplyBot needs is installed and works (no API calls)."""
+    from applybot import selfcheck
+
+    failed = False
+    for name, problem in selfcheck.run_checks(selfcheck.CHECKS):
+        if problem is None:
+            console.print(f"[green]OK[/green]    {name}")
+        else:
+            failed = True
+            console.print(f"[red]FAIL[/red]  {name}: {problem}", markup=True, highlight=False)
+    if failed:
+        raise typer.Exit(code=1)
+    console.print("Everything works.")
+
+
 def local_time(run: Run | RunSummary) -> str:
     return f"{run.created_at.astimezone():%Y-%m-%d %H:%M}"
 

@@ -21,20 +21,21 @@ from typing import Any
 import uvicorn
 
 from applybot.api.app import create_app
+from applybot.bundle import FRONTEND, bundled
 from applybot.service.runs import RunManager
 from applybot.service.settings import make_llm
 
-# The built React app (`npm run build` in frontend/). APPLYBOT_FRONTEND_DIR overrides it,
-# e.g. for the installer in M13.
-FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 STARTUP_TIMEOUT = 30.0
 
 WindowOpener = Callable[[str, Path], None]
 
 
-def frontend_folder() -> Path:
+def frontend_folder() -> Path | None:
+    """The built React app (`npm run build` in frontend/): shipped inside the packaged app,
+    or frontend/dist in the repo. APPLYBOT_FRONTEND_DIR overrides it. None if it isn't
+    built; the API then serves a page saying how to build it."""
     override = os.environ.get("APPLYBOT_FRONTEND_DIR")
-    return Path(override) if override else FRONTEND_DIST
+    return Path(override) if override else bundled(FRONTEND)
 
 
 def free_port() -> int:
