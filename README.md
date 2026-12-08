@@ -6,8 +6,6 @@
 
 > **Status:** v2, a local desktop app, is working end to end; an installer is next. v1, the command-line tool, still works alongside it. See the [roadmap](#roadmap).
 
-![The review screen: each proposed edit as a word-level diff with the reason for it, beside a live PDF preview of the tailored CV](assets/review.png)
-
 ---
 
 ## What it does
