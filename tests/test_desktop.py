@@ -84,9 +84,17 @@ def test_bridge_returns_the_chosen_folder() -> None:
     import webview
 
     bridge = desktop.DesktopBridge()
-    bridge.window = FakeWindow(["C:/Users/me/Documents"])
+    bridge._window = FakeWindow(["C:/Users/me/Documents"])
     assert bridge.choose_folder() == "C:/Users/me/Documents"
-    assert bridge.window.dialogs == [webview.FileDialog.FOLDER]
+    assert bridge._window.dialogs == [webview.FileDialog.FOLDER]
 
-    bridge.window = FakeWindow(None)  # cancelled
+    bridge._window = FakeWindow(None)  # cancelled
     assert bridge.choose_folder() is None
+
+
+def test_bridge_exposes_only_its_methods() -> None:
+    # pywebview hands the page every public attribute of the bridge and walks into each one.
+    # A public window attribute made it walk the window's native objects, flooding the console.
+    bridge = desktop.DesktopBridge()
+    bridge._window = object()
+    assert [name for name in dir(bridge) if not name.startswith("_")] == ["choose_folder"]

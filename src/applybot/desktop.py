@@ -51,13 +51,15 @@ class DesktopBridge:
     window ApplyBot opens has it; in a normal browser it doesn't exist."""
 
     def __init__(self) -> None:
-        self.window: Any = None  # set once the window exists
+        # Private (underscore): pywebview exposes every public attribute to the page and walks
+        # into it, which for the window means its whole native object tree.
+        self._window: Any = None  # set once the window exists
 
     def choose_folder(self) -> str | None:
         """Windows' folder picker; the chosen folder, or None if cancelled."""
         import webview
 
-        chosen = self.window.create_file_dialog(webview.FileDialog.FOLDER)
+        chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER)
         return chosen[0] if chosen else None
 
 
@@ -66,7 +68,7 @@ def open_window(url: str, folder: Path) -> None:
     import webview  # imported here: only `applybot app` needs it
 
     bridge = DesktopBridge()
-    bridge.window = webview.create_window(
+    bridge._window = webview.create_window(
         "ApplyBot", url, width=1200, height=800, min_size=(900, 600), js_api=bridge
     )
     # The window's browser data (e.g. remembered UI settings) lives in the data folder.
