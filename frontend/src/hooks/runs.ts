@@ -74,9 +74,6 @@ export function usePreview(runId: number): UseMutationResult<Blob, Error, EditPl
 
 /**
  * The history: every run, newest first (GET /runs), as RunSummary rows.
- *
- * Cache it under `keys.runs`, so other code can refresh the list by invalidating that key
- * (e.g. after a run is started or deleted). Same shape as `useProfile` in hooks/profile.ts.
  */
 export function useRuns(): UseQueryResult<RunSummary[]> {
   return useQuery({ queryKey: keys.runs, queryFn: async() => unwrap(await api.GET('/runs'))})

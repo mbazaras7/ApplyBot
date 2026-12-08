@@ -1,6 +1,30 @@
 # ApplyBot: Architecture and Design
 
-This document explains how ApplyBot works, why it's built the way it is, and where v1 falls short. For an overview and quick start, see the [README](../README.md).
+This document explains how ApplyBot works, why it's built the way it is, and where it currently falls short. For an overview and quick start, see the [README](../README.md).
+
+---
+
+## The System Architecture
+
+```mermaid
+graph LR
+    subgraph window [Desktop window - pywebview]
+        UI[React app]
+    end
+    CLI[applybot tailor - CLI]
+    UI -- HTTP + per-launch token --> API[FastAPI - local API]
+    API --> RM[RunManager - one worker thread]
+    CLI --> RM2[same run functions, in the foreground]
+    RM --> G[LangGraph workflow]
+    RM2 --> G
+    G --> LLM[Anthropic API]
+    G --> TEX[Tectonic - LaTeX to PDF]
+    G --> DB[(applybot.db - history, profile)]
+    G --> CP[(checkpoints.db - saved workflow state)]
+```
+
+- **One engine, several front doors.** The tailoring workflow is a LangGraph graph. The desktop app reaches it through a local HTTP API; the CLI calls the same functions directly. A future phone app or job-search batch would be another client of the same API.
+- **Everything is local** except the calls to the Anthropic API: the API listens only on `127.0.0.1`, data lives in SQLite files in the user's data folder, and PDFs are compiled on the machine.
 
 ---
 
@@ -33,83 +57,141 @@ graph TD
 
 | Step | What it does |
 |---|---|
-| `load_cv` | Parses `main.tex` into a frozen preamble, raw segments and addressable **blocks** (`summary.1`, `exp.<employer>.<n>`, `skills.<label>`), plus each subheading's arguments |
+| `load_cv` | Parses the LaTeX CV into a frozen preamble, raw segments and addressable **blocks** (`summary.1`, `exp.<employer>.<n>`, `skills.<label>`), plus each subheading's arguments |
 | `index_cv` | Embeds every block and subheading with a local model for semantic search |
-| `fetch_job`, `extract_job` | Gets the posting's text (URL, PDF, HTML, text or stdin), then extracts structured requirements with LLM structured output |
-| `analyse_and_plan` | A tool-use loop: the model calls `search_cv` per requirement, then classifies each as strength / rewrite target / gap and scores the overall fit |
+| `fetch_job`, `extract_job` | Gets the posting's text (URL, PDF, HTML or text), then extracts structured requirements with LLM structured output |
+| `analyse_and_plan` | A tool-use loop: the model calls `search_cv` per requirement, then classifies each as strength / rewrite target / gap and scores the overall fit (0-100) |
 | `start_run` | Creates `runs/<timestamp>_<company>/`, saves the inputs, compiles the original for its page count |
-| `generate_edits` | The model returns edits keyed by block ID, guided by the analysis |
-| `validate` | Deterministic checks; failures are fed back for up to 2 retries, then the failing edits are dropped |
-| `render_diff`, `human_review` | Builds the diff view, then pauses the graph (`interrupt`) until the reviewer answers |
-| `recheck` | Re-validates edits made by hand in the editor |
+| `generate_edits` | The model returns edits keyed by block ID, guided by the analysis, the user's facts and their instructions |
+| `validate` | Deterministic checks; failures are fed back for up to 2 retries, then the failing edits are dropped (and shown to the reviewer as rejected suggestions) |
+| `render_diff`, `human_review` | Builds the review (the fit, every editable block, the diffs, problems), then pauses the graph (`interrupt`) until the reviewer answers |
+| `recheck` | Re-validates the reviewer's own edits with the hand-edit rule (truthfulness warns, structure blocks) |
 | `compile`, `write_report` | Applies the edits, compiles with Tectonic, writes `report.md` |
 
 ### Code layout
 
 ```
 src/applybot/
-├── cli.py            Typer CLI and the interactive reviewer
-├── pipeline.py       Runs the graph, handing each review pause to a reviewer
+├── cli.py            Typer CLI and its interactive reviewer
+├── pipeline.py       The CLI's run: the graph in the foreground, review pauses answered in the terminal
+├── desktop.py        `applybot app`: the API and its window in one process, plus the window's bridge
 ├── agent/            State, nodes, routing (LangGraph)
 ├── latex/            Parser, renderer, compiler
 ├── llm/              Provider-neutral client + Anthropic implementation
 ├── tools/            fetch_job, extract_job, cv_index, analyse, generate_edits, validate, report
-└── review/           Diff view and the hand-editing file format
+├── review/           The review request (diffs, blocks) and the CLI's review view
+├── service/          Runs (RunManager), settings, the keychain, the profile
+├── storage/          History and profile (SQLite via SQLModel), migrations, the data folder
+└── api/              The local HTTP API (FastAPI)
+frontend/             The desktop UI (React + TypeScript), built into frontend/dist
+scripts/              OpenAPI export, fit-threshold calibration, the README screenshot
 ```
+
+---
+
+## The local API
+
+`applybot app` runs the API on a free port; `applybot serve` runs it alone on `127.0.0.1:8765` for development (interactive docs at `/docs`).
+
+```
+POST /runs  ──202 {id}──>  poll GET /runs/{id}  (queued → running: "Analysing the fit" …)
+   → awaiting_review:  GET /runs/{id}/review  →  POST /runs/{id}/decision  (approve | edit | reject)
+   → completed:        GET /runs/{id}/pdf,  GET /runs/{id}/report
+```
+
+| Endpoint | Does |
+|---|---|
+| `POST /runs` | Start a run. Only the job is needed (URL, text or file); the saved profile supplies the CV, facts and instructions. Inputs are checked before the run starts (400 for a bad CV or job file) |
+| `GET /runs`, `GET /runs/{id}` | History summaries; one run's status, step, error and results (no file contents) |
+| `GET /runs/{id}/review`, `POST /runs/{id}/decision` | The review; the reviewer's answer (409 unless the run is waiting for review) |
+| `POST /runs/{id}/preview` | Compile the CV with the given edits and return the PDF, saving nothing (structural errors → 422 with the problems) |
+| `GET /runs/{id}/pdf`, `GET /runs/{id}/report` | The tailored PDF and report |
+| `POST /runs/{id}/export` | Write the PDF, `.tex` and report into a folder, named after the job, never overwriting |
+| `DELETE /runs/{id}` | Delete a run: its row, its saved state and its run folder (409 while it's still working) |
+| `GET /profile`, `PUT /profile/cv`, `PUT /profile/instructions`, `/profile/facts` | The saved base CV, facts and instructions |
+| `GET` / `PUT /settings`, `DELETE /settings/api-key`, `GET /settings/models` | The model and the API key (checked with Anthropic before it's saved, never sent back), and the models the key can use |
+
+**No request waits for the LLM.** A `RunManager` runs the work on **one background thread**, in the order it was submitted (on a small machine, two runs at once would compete for memory). Each piece of work runs the graph to its next pause or to the end, recording each step it starts; clients poll. The review is read back from the checkpoint, so a run waiting for review survives the app closing. Work that was queued or running when the app stopped is marked failed on the next start.
+
+---
+
+## The desktop app
+
+### The window
+
+`applybot app` starts the API in a background thread and opens a native window on it with **pywebview** (Windows' built-in Edge engine, so no browser and no bundled Chromium). Closing the window stops the server.
+
+- **A per-launch token.** The window's URL carries a random token in its `#fragment` (which a browser never sends to a server); the app reads it, removes it from the address bar and sends `Authorization: Bearer <token>` on every call. Other programs on the computer can't use the API, and a leaked token dies with the session.
+- **A small bridge to Python.** Things a web page can't do (Windows' folder picker, for "Save files…") are methods the window exposes through pywebview's `js_api`. The page checks the bridge exists, so the same UI runs in a normal browser during development, just without those buttons.
+- The built React app (`frontend/dist`) is served at `/`.
+
+### The frontend
+
+React + TypeScript (Vite), styled with shadcn/ui and Tailwind.
+
+| Folder | Holds | Shared with a future phone app? |
+|---|---|---|
+| `src/api/` | The typed client (openapi-fetch), the token, cache keys, and `schema.d.ts`, **generated** from the backend's OpenAPI description | Yes |
+| `src/hooks/` | **Every** API read and write, as TanStack Query hooks (`useRun` polls a run's progress; `useProfile`, `useRuns`, `usePreview`, …) | Yes |
+| `src/lib/` | Plain functions: building the job form, turning review drafts into an edit plan | Yes |
+| `src/pages/`, `src/components/` | Layout and UI state only | No: a phone app redraws these |
+
+The API types come from one source: Pydantic models → `openapi.json` → `schema.d.ts`. A backend change that the frontend doesn't match is a TypeScript error, and CI fails if either generated file is out of date.
+
+### The screens
+
+- **New run:** the job, then the run's progress, then the review.
+- **Review:** the fit at a glance (score and counts; reasoning, strengths, things to reword and gaps in dropdowns; a warning below 40). Every editable block, with a word diff of what changed: edit, revert or use the model's suggestion. A PDF preview compiled on request. Your own changes go back through the validators ("Check my edits") before Approve is offered. Suggestions the validators rejected are listed, and **Use anyway** adopts one as your edit, with the override recorded in the report.
+- **Profile:** the base CV, facts and instructions.
+- **History:** every run, searchable. A finished run shows its PDF and its report (rendered Markdown), with Save files and Delete; a run waiting for review opens the review.
+- **Settings:** the API key and the model.
+
+---
+
+## Data
+
+### Where things live
+
+In the user's data folder (`%LOCALAPPDATA%\ApplyBot` on Windows; `APPLYBOT_DATA_DIR` overrides it):
+
+| File | Owner | Contents |
+|---|---|---|
+| `applybot.db` | ApplyBot (SQLModel) | `run`: one row per run (status, step, company, role, fit, the inputs, and the finished files: tailored `.tex`, **PDF bytes**, report, edits, validation, review). `cv`: base CVs, each stored once (found by a SHA-256 of its content). `fact`, `profile`: the user's facts and instructions |
+| `checkpoints.db` | LangGraph (`SqliteSaver`) | The graph state after every step, keyed by thread ID, so a paused review survives restarts |
+| `settings.json` | ApplyBot | The chosen model (nothing secret) |
+| `runs/` | ApplyBot | One folder per run made in the app (see below) |
+
+The **API key** is not in any file: it's in the operating system's keychain (Windows Credential Manager, macOS Keychain, Linux Secret Service), through the `keyring` library. The key and the model are looked up in what the user saved first, then in the environment / `.env`, so the CLI and Docker (which has no keychain) keep working.
 
 ### What a run saves
 
-Everything is written to `runs/<timestamp>_<company>/`:
+Every run also writes a folder (`runs/<timestamp>_<company>/`), in the project for CLI runs and in the data folder for app runs:
 
 | File | Contents |
 |---|---|
-| `report.md` | Fit score, findings, every change (before / after / rationale / words introduced), validation, review rounds, output |
+| `report.md` | Fit score (and a warning if it's low), findings, every change (before / after / reason / words introduced), validation, review rounds, output |
 | `tailored.tex`, `tailored.pdf` | The tailored CV |
 | `original.tex`, `original.pdf` | The CV, unchanged, for comparison |
 | `job.json`, `analysis.json` | The extracted job and the requirement-by-requirement analysis |
 | `edits.json`, `validation.json`, `review.json` | The approved edits, validation results and review history |
 
----
+### A run's life in the database
 
-## Design decisions
+A run's row is created the moment it's submitted, so even a run that fails while reading the job is in the history. Its status moves `queued → running → awaiting_review → … → completed` (or `compile_failed` / `failed`, with the error), and `step` says what it's doing now. `start_run` fills in the job and analysis, `render_diff` marks the run as awaiting review, and `write_report` stores the files. None of these writes happen in `human_review`, because that node re-runs from the top when a paused run resumes. A run keeps its facts and instructions as text, so it still shows what it used after the profile changes.
 
-- **Edits are keyed by block ID, never whole LaTeX.** The model supplies text for named blocks, and the renderer puts it into an otherwise byte-identical file. It never outputs the preamble, macros or braces, so it can't break them. A unit test guarantees `render(parse(tex)) == tex` byte for byte.
-- **A brace-matching scanner, not regex.** Nested `\textbf{}` / `\href{}{}` and escapes like `\%` can't be parsed reliably with regular expressions, because balanced braces need a counter.
-- **Allowed block IDs are a schema enum.** Strict tool use can only return real, editable IDs. The edit step still checks them, as defence in depth.
-- **Validators are plain code, not another LLM.** They're deterministic, unit-testable (including adversarial cases like an invented "Kubernetes"), free, and give exact error messages the retry can act on. Judgement about whether an edit is *good* is left to the human review.
-- **The human review is enforced by the graph.** The only path to `compile` goes through `human_review`, so no PDF is produced without approval.
-- **Search before editing.** A tool-use loop finds evidence per requirement first, so edits target real matches and gaps are reported honestly. It's capped at 6 rounds by code: further tool calls are refused, not run.
-- **Local embeddings.** No second API key, no per-call cost, and the CV isn't sent anywhere for search. About 25 chunks need no vector database: a matrix product is enough.
-- **Subheadings are indexed too.** Degrees, dates, job titles and project tech stacks live in heading arguments, not bullets. Without them, a "CS degree required" would look like a gap.
-- **Provider-neutral LLM interface.** The code depends on an `LLMClient` protocol (`structured`, `tool_loop`). The Anthropic implementation reads the model and key from `.env`; tests use fakes.
-- **A slim, offline Docker image.** A multi-stage build keeps build tools (uv, its download cache) out of the final image, and the TeX packages and embedding model are downloaded at build time, so a run needs no network except the Anthropic API.
+Deleting a run removes its row, its checkpoints and its folder, but a folder only if it's **inside ApplyBot's own runs folder**, so a wrong stored path can never delete anything else.
+
+The schema is managed with **Alembic** migrations (`storage/migrations/`), applied automatically when the database is opened. A test fails if the models and the migrations ever disagree.
 
 ---
 
 ## Testing and CI
 
-- **No network in tests.** A scripted fake LLM, a fake reviewer and a fake embedder drive every path, including retries, rejections, hand edits and the tool-use loop, with no API calls or downloads.
-- **Adversarial cases.** Tests feed the validators edits that invent skills, change metrics, break braces or smuggle in LaTeX structure.
-- **CI (GitHub Actions)** runs ruff, formatting, strict mypy and pytest on Python 3.11 and 3.14 for every push. Pull requests into `master` also build the Docker image and run the compile tests inside it.
+- **No network in tests.** A scripted fake LLM, reviewer and embedder drive every backend path (retries, rejections, hand edits, the tool-use loop, background runs, restarts); the frontend tests use a fake API. No API calls or downloads.
+- **Adversarial cases.** Tests feed the validators edits that invent skills, change metrics, break braces or smuggle in LaTeX structure, and give the model a custom prompt telling it to ignore the rules.
+- **Backend:** 344 tests (pytest), strict mypy, ruff. **Frontend:** 67 tests (Vitest + React Testing Library), TypeScript, oxlint.
+- **CI (GitHub Actions)** on every push: the backend job (ruff, formatting, mypy, pytest on Python 3.11 and 3.14, and a check that the exported OpenAPI description is up to date) and the frontend job (lint, type check, tests, build, and a check that the generated types match). Pull requests into `master` also build the Docker image and run the LaTeX compile tests inside it.
 
 ```bash
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy
-uv run pytest
-```
-
----
-
-## Current limitations (v1)
-
-- **No automatic repair.** If the tailored CV fails to compile, the run reports the LaTeX error but doesn't revert the offending edit and retry.
-- **The fit score is an LLM judgement,** not a deterministic measure. It can vary between runs, and no warning threshold is set yet.
-- **Validators can't catch every embellishment.** They catch invented skills, changed numbers and broken LaTeX, but not wording that overstates experience ("fast-paced team", "worked directly with clients"). The report's "words introduced" list and the review step are the safeguard.
-- **Word matching is heuristic.** The skill check, no-op warning and "words introduced" use simple word roots, so irregular forms (`built` / `build`) don't match, and very short words are ignored, so adding "end-to-end" counts as adding nothing.
-- **Only the "Jake's Resume" LaTeX template** is parsed. Education, headings and contact details are never edited; the summary uses the same ±20% length limit as bullets.
-- **Some job pages can't be fetched:** JavaScript-rendered or bot-protected boards (e.g. LinkedIn) return no readable text. Save the page as `.html` or paste the text instead.
-- **A paused run lives in memory.** Closing the terminal during review loses that run.
-- **The Docker image is ~935 MB**, mostly the ML runtime (onnxruntime, numpy) and the baked model and TeX packages. Going smaller would mean dropping the offline caches or the local embeddings.
-- **Docker needs memory.** On a machine with 4 GB RAM, Docker Desktop's VM (~2 GB) runs ApplyBot slowly and can crash during builds; running with `uv` directly is much faster there.
-- **In Docker on Linux**, files written to the mounted folder belong to the container's user.
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
+cd frontend && npm run lint && npm run typecheck && npm test && npm run build
