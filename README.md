@@ -4,7 +4,7 @@
 
 **An AI agent that tailors a LaTeX CV to a job posting, without inventing experience, and with a human approving every change.**
 
-> **Status:** v2, a local desktop app, is working end to end; an installer is next. v1, the command-line tool, still works alongside it. See the [roadmap](#roadmap).
+> **Status:** v2 is complete: a local desktop app for Windows with an installer. v1, the command-line tool, still works alongside it. See the [roadmap](#roadmap).
 
 ---
 
@@ -77,15 +77,17 @@ The app talks to the agent through a local HTTP API, so the same engine serves t
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org) (once, to build the interface) and [Tectonic](https://tectonic-typesetting.github.io) for the PDFs.
+**Install it (Windows 10 or 11):** download `ApplyBot-Setup-<version>.exe` from the [latest release](https://github.com/mbazaras7/ApplyBot/releases/latest) and run it. No administrator rights are needed, and nothing else needs installing. A banner at the top shows what to set up next (your API key, the model, your CV), and **Help** in the sidebar explains every tab.
+
+The installer isn't code-signed (that costs money), so Windows SmartScreen may say "Windows protected your PC". Choose **More info → Run anyway**. Uninstalling removes the program but keeps your history, CVs and saved key.
+
+**Or run it from source.** You need [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org) (once, to build the interface) and [Tectonic](https://tectonic-typesetting.github.io) for the PDFs.
 
 ```bash
 uv sync
 cd frontend && npm install && npm run build && cd ..
 uv run applybot app       # opens ApplyBot in its own window
 ```
-
-Then add your API key and choose a model in **Settings**, upload your CV in **Profile**, and start a **New run**.
 
 **From the command line:**
 
@@ -116,7 +118,7 @@ v1 was a complete command-line tool. **v2 turns it into a local desktop app**: e
 - [x] **Desktop app:** upload your CV, add extra true facts (projects, skills, courses not on the CV), and adjust the tailoring with your own instructions
 - [x] **Interactive review:** fit score, strengths and gaps; edit each section with a PDF preview; approve to produce the tailored CV
 - [x] **History viewer:** browse past applications with their tailored CV and report side by side
-- [ ] **Installer:** one download, with no Python, Node or LaTeX setup needed
+- [x] **Installer:** one download, with no Python, Node or LaTeX setup needed
 
 **After v2:**
 
@@ -142,3 +144,25 @@ npm run lint && npm run typecheck && npm test
 After changing the API, regenerate the frontend's types: `uv run python scripts/export_openapi.py`, then `npm run gen:api` in `frontend/`. CI fails if they're out of date.
 
 Tests run without network or API calls (a scripted fake LLM, reviewer and embedder, and a fake API for the frontend). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#testing-and-ci) for details.
+
+### Building the packaged app
+
+A folder that runs ApplyBot on Windows with nothing else installed (Python, the interface, Tectonic with its LaTeX packages, and the embedding model are all inside):
+
+```bash
+uv sync --group package
+cd frontend && npm run build && cd ..
+uv run python scripts/fetch_vendor.py                  # Tectonic, its packages, the model -> build/vendor
+uv run pyinstaller packaging/applybot.spec --noconfirm  # -> dist/ApplyBot/
+dist/ApplyBot/applybot-cli.exe check                   # checks everything works, offline
+```
+
+`dist/ApplyBot/ApplyBot.exe` opens the app. `applybot-cli.exe` is the command line (`check`, `tailor`, `history`, …). `uv run applybot check` runs the same checks from the repo.
+
+Then the installer, with [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+
+```bash
+iscc /DAppVersion=2.0.0 installer/applybot.iss         # -> dist/installer/ApplyBot-Setup-2.0.0.exe
+```
+
+**Releases are built by CI:** pushing a tag like `v2.0.0` builds the installer on Windows, installs it, checks the installed app, and publishes it as a GitHub Release. The icon comes from `assets/icon.png` (`uv run python scripts/make_icon.py` after changing it).
