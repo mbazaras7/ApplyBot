@@ -75,6 +75,9 @@ src/applybot/
 ├── cli.py            Typer CLI and its interactive reviewer
 ├── pipeline.py       The CLI's run: the graph in the foreground, review pauses answered in the terminal
 ├── desktop.py        `applybot app`: the API and its window in one process, plus the window's bridge
+├── bundle.py         Finds files shipped with the packaged app (or in the repo)
+├── launcher.py       The packaged window app's start: logs to a file, then `run_app`
+├── selfcheck.py      `applybot check`: interface, database, LaTeX and the model, tested for real
 ├── agent/            State, nodes, routing (LangGraph)
 ├── latex/            Parser, renderer, compiler
 ├── llm/              Provider-neutral client + Anthropic implementation
@@ -84,7 +87,9 @@ src/applybot/
 ├── storage/          History and profile (SQLite via SQLModel), migrations, the data folder
 └── api/              The local HTTP API (FastAPI)
 frontend/             The desktop UI (React + TypeScript), built into frontend/dist
-scripts/              OpenAPI export, fit-threshold calibration, the README screenshot
+packaging/            The PyInstaller spec, the packaged programs' entry script and the icon
+installer/            The Inno Setup script for Setup.exe
+scripts/              OpenAPI export, fit-threshold calibration, the README screenshot, fetch_vendor
 ```
 
 ---
@@ -185,12 +190,49 @@ The schema is managed with **Alembic** migrations (`storage/migrations/`), appli
 
 ---
 
+## Packaging
+
+PyInstaller turns ApplyBot into `dist/ApplyBot/` (about 390 MB), which runs on Windows with nothing installed:
+
+```
+dist/ApplyBot/
+  ApplyBot.exe          the desktop window (no console; output goes to logs/applybot.log in the data folder)
+  applybot-cli.exe      the command line, e.g. `applybot-cli check`
+  _internal/            Python, the dependencies, and the shipped files:
+    frontend/dist/                   the built interface
+    applybot/storage/migrations/     Alembic reads these from disk
+    vendor/tectonic/tectonic.exe     pinned to the Dockerfile's version, SHA-256 checked
+    vendor/tectonic-cache/           the LaTeX packages, so the first compile works offline
+    vendor/fastembed/                the embedding model
+```
+
+- **One question, one place.** `bundle.bundled(path)` returns a shipped file (under `sys._MEIPASS` in the package, under the repo root otherwise) or None. Each caller falls back to the computer's own tool: Tectonic on PATH, the model in `~/.cache`. So the same code runs packaged and from the repo.
+- **Writable copies of read-only files.** The install folder may be read-only, but Tectonic adds packages to its cache when a CV needs one the sample didn't. The shipped cache is copied once into the data folder (to a temporary name first, so an interrupted copy is redone). The model is only read, so it's used in place, with `local_files_only` so loading never waits on the network.
+- **Two programs, one analysis.** Both `.exe` files are built from `packaging/entry.py` and choose their role by file name. The console one exists because a windowed program can't print, and PowerShell doesn't wait for it.
+- **Checked for real.** `applybot check` opens the database, compiles the sample CV and embeds a sentence. On the built package, with no network, it proves nothing was left out.
+
+### The installer and releases
+
+- **Inno Setup** (`installer/applybot.iss`) compresses the folder into one `ApplyBot-Setup-<version>.exe` (about 180 MB).
+  - It installs **for the current user**, into `%LOCALAPPDATA%\Programs\ApplyBot`, so there's no administrator prompt and the folder is writable.
+  - It adds a Start-menu entry and an optional desktop shortcut.
+  - A fixed `AppId` makes a new version update the old one, closing a running ApplyBot first.
+  - Uninstalling removes the program only. The data folder and the key in the keychain stay.
+- **The icon:** `assets/icon.png` → `packaging/applybot.ico` (9 sizes) and the favicon, via `scripts/make_icon.py`. The window and taskbar take their icon from the `.exe`.
+- **First run:** a banner shows the next thing to set up (key → model → CV, from `useSetupStep`) with a button to the tab where it's done. **Help** at the bottom of the sidebar explains each tab and the rules ApplyBot follows; a short overview (the four tabs as numbered steps, each with an Open button), text in `STEPS` in `pages/Help.tsx`.
+- **The release workflow** (`.github/workflows/release.yml`) runs on Windows. It builds the folder, runs `check`, builds the installer, **installs it silently and runs `check` on the installed copy**, and keeps Setup.exe as an artifact.
+  - It runs on pull requests that change the packaging.
+  - For a `v*` tag that matches `pyproject.toml`'s version, it publishes a GitHub Release with the installer.
+- **Unsigned:** code signing costs money, so Windows SmartScreen warns about an unknown publisher on first run.
+
+---
+
 ## Testing and CI
 
 - **No network in tests.** A scripted fake LLM, reviewer and embedder drive every backend path (retries, rejections, hand edits, the tool-use loop, background runs, restarts); the frontend tests use a fake API. No API calls or downloads.
 - **Adversarial cases.** Tests feed the validators edits that invent skills, change metrics, break braces or smuggle in LaTeX structure, and give the model a custom prompt telling it to ignore the rules.
-- **Backend:** 344 tests (pytest), strict mypy, ruff. **Frontend:** 67 tests (Vitest + React Testing Library), TypeScript, oxlint.
-- **CI (GitHub Actions)** on every push: the backend job (ruff, formatting, mypy, pytest on Python 3.11 and 3.14, and a check that the exported OpenAPI description is up to date) and the frontend job (lint, type check, tests, build, and a check that the generated types match). Pull requests into `master` also build the Docker image and run the LaTeX compile tests inside it.
+- **Backend:** 371 tests (pytest), strict mypy, ruff. **Frontend:** 80 tests (Vitest + React Testing Library), TypeScript, oxlint.
+- **CI (GitHub Actions)** on every push: the backend job (ruff, formatting, mypy, pytest on Python 3.11 and 3.14, and a check that the exported OpenAPI description is up to date) and the frontend job (lint, type check, tests, build, and a check that the generated types match). Pull requests into `master` also build the Docker image and run the LaTeX compile tests inside it. The release workflow builds and test-installs the Windows installer when the packaging changes, and publishes it for version tags.
 
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest

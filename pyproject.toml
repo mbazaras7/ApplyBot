@@ -1,6 +1,6 @@
 [project]
 name = "applybot"
-version = "0.1.0"
+version = "2.0.0"
 description = "Tailor a LaTeX CV to a job description, with human review."
 readme = "README.md"
 requires-python = ">=3.11"

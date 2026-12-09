@@ -1,9 +1,9 @@
-import { FilePlus2, History, Settings, UserRound } from 'lucide-react'
+import { CircleHelp, FilePlus2, History, Settings, UserRound } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
-export type Page = 'new' | 'profile' | 'history' | 'settings'
+export type Page = 'new' | 'profile' | 'history' | 'settings' | 'help'
 
 function Item(props: {
   icon: ReactNode
@@ -60,6 +60,14 @@ export function Sidebar({ page, onChange }: { page: Page; onChange: (page: Page)
         active={page === 'settings'}
         onClick={() => onChange('settings')}
       />
+      <div className="mt-auto">
+        <Item
+          icon={<CircleHelp className="size-4" />}
+          label="Help"
+          active={page === 'help'}
+          onClick={() => onChange('help')}
+        />
+      </div>
     </nav>
   )
 }

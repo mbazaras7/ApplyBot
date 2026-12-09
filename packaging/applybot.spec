@@ -17,6 +17,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy
 
 ROOT = Path(SPECPATH).parent
 VENDOR = ROOT / "build" / "vendor"
+ICON = ROOT / "packaging" / "applybot.ico"  # from assets/icon.png by scripts/make_icon.py
 
 # Fail early with a clear message rather than ship a folder that can't work.
 for needed, how in [
@@ -24,6 +25,7 @@ for needed, how in [
     (VENDOR / "tectonic" / "tectonic.exe", "run scripts/fetch_vendor.py"),
     (VENDOR / "tectonic-cache", "run scripts/fetch_vendor.py"),
     (VENDOR / "fastembed", "run scripts/fetch_vendor.py"),
+    (ICON, "run scripts/make_icon.py"),
 ]:
     if not needed.exists():
         raise SystemExit(f"Missing {needed}: {how}.")
@@ -66,6 +68,7 @@ window_exe = EXE(
     exclude_binaries=True,
     name="ApplyBot",
     console=False,  # a window app: no console behind it
+    icon=str(ICON),
     upx=False,
 )
 cli_exe = EXE(
@@ -74,6 +77,7 @@ cli_exe = EXE(
     exclude_binaries=True,
     name="applybot-cli",
     console=True,
+    icon=str(ICON),
     upx=False,
 )
 coll = COLLECT(window_exe, cli_exe, a.binaries, a.datas, name="ApplyBot", upx=False)
