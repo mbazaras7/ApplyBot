@@ -1,11 +1,11 @@
 import { LoaderCircle } from 'lucide-react'
 
 import { ReviewScreen } from '@/components/review/ReviewScreen'
-import { TailoredPdf } from '@/components/TailoredPdf'
+import { TailoredPdf } from '@/components/run/TailoredPdf'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { useRun } from '@/hooks/useRun'
+import { useRun } from '@/hooks/runs'
 import { STATUS_LABELS } from '@/lib/runStatus'
 
 

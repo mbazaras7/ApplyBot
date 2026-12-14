@@ -1,4 +1,4 @@
-import type { RunDetail } from '@/hooks/useRun'
+import type { RunDetail } from '@/hooks/runs'
 
 /** A run's status in words, for badges in the run panel and the history. */
 export const STATUS_LABELS: Record<RunDetail['status'], string> = {

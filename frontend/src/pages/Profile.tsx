@@ -1,7 +1,7 @@
 import { useProfile } from '@/hooks/profile'
-import { CvCard } from '@/components/CvCard'
-import { FactsEditor } from '@/components/FactsEditor'
-import { InstructionsCard } from '@/components/InstructionsCard'
+import { CvCard } from '@/components/profile/CvCard'
+import { FactsEditor } from '@/components/profile/FactsEditor'
+import { InstructionsCard } from '@/components/profile/InstructionsCard'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 
 /** What every run starts from: the base CV, facts and instructions (all saved). */

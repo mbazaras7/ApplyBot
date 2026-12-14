@@ -3,10 +3,9 @@ import { useState } from 'react'
 import { HistoryList } from '@/components/history/HistoryList'
 import { ReportView } from '@/components/history/ReportView'
 import { RunActions } from '@/components/history/RunActions'
-import { RunPanel } from '@/components/RunPanel'
+import { RunPanel } from '@/components/run/RunPanel'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { useRuns } from '@/hooks/runs'
-import { useRun } from '@/hooks/useRun'
+import { useRun, useRuns } from '@/hooks/runs'
 
 /** One run from the history: its progress, review or result (the same panel as a new run,
  * so a run waiting for review can be finished here), then its actions and report. */
