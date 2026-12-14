@@ -1,6 +1,6 @@
 import { useProfile } from '@/hooks/profile'
-import { JobInput } from '@/components/JobInput'
-import { RunPanel } from '@/components/RunPanel'
+import { JobInput } from '@/components/run/JobInput'
+import { RunPanel } from '@/components/run/RunPanel'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 

@@ -1,4 +1,4 @@
-"""Baseline: the run table as Milestone 8 created it.
+"""Baseline: the run table as it was before migrations existed.
 
 Revision ID: 0001
 Revises:

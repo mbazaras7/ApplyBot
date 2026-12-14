@@ -13,7 +13,7 @@ from applybot.storage.models import SUMMARY_COLUMNS, Run, RunStatus, RunSummary
 from applybot.storage.paths import HISTORY_DB, data_dir
 
 MIGRATIONS = Path(__file__).parent / "migrations"
-BASELINE = "0001"  # the schema Milestone 8 created, before migrations existed
+BASELINE = "0001"  # the first schema, created before migrations existed
 
 
 def alembic_config(connection: Connection) -> Config:
@@ -29,7 +29,7 @@ def migrate(engine: Engine) -> None:
         tables = inspect(connection).get_table_names()
         config = alembic_config(connection)
         if "run" in tables and "alembic_version" not in tables:
-            # Made by Milestone 8's create_all: record it as the baseline, then upgrade.
+            # Made by create_all before migrations existed: record it as the baseline, then upgrade.
             command.stamp(config, BASELINE)
         command.upgrade(config, "head")
 

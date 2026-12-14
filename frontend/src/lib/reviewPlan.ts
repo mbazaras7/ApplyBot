@@ -43,7 +43,7 @@ export function hasUncheckedChanges(review: ReviewRequest, drafts: Drafts): bool
   })
 }
 
-/** Reviews saved before Milestone 11 have no `blocks`: fall back to the edited ones. */
+/** Reviews saved before `blocks` existed have none: fall back to the edited ones. */
 export function reviewBlocks(review: ReviewRequest): ReviewRequest['blocks'] {
   if (review.blocks.length > 0) return review.blocks
   return review.entries.map((entry) => ({

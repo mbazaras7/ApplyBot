@@ -239,7 +239,7 @@ def test_review_does_not_flag_a_good_fit(tmp_path: Path) -> None:
     manager.close()
 
 
-# --- Deleting and exporting runs (Milestone 12) --------------------------------------------
+# --- Deleting and exporting runs ------------------------------------------------------------
 
 
 def completed_run(tmp_path: Path) -> tuple[RunManager, int]:

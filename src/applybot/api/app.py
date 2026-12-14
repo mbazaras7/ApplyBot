@@ -66,7 +66,7 @@ from applybot.tools.fetch_job import FetchError, file_to_text
 from applybot.tools.generate_edits import EditPlan
 
 OptionalText = Annotated[str | None, Form()]
-DEV_ORIGIN = "http://localhost:5173"  # Vite, the React development server (M10)
+DEV_ORIGIN = "http://localhost:5173"  # Vite, the React development server
 # With a token, every path starting with one of these needs it (not /health or the app).
 PROTECTED = ("/runs", "/settings", "/profile", "/docs", "/redoc", "/openapi.json")
 PLACEHOLDER = """<!doctype html><title>ApplyBot</title>

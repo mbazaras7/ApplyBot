@@ -1,4 +1,4 @@
-"""Profile (M10A): base CVs stored once, the user's facts and instructions.
+"""Profile: base CVs stored once, the user's facts and instructions.
 
 - new tables: cv (a CV stored once, by content hash), fact, profile (one row)
 - run.base_cv_tex is replaced by run.cv_id, a reference to the cv table

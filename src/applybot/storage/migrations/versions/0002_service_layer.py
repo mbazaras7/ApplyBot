@@ -1,4 +1,4 @@
-"""Service layer (M9A): runs get a row at submit, before the job is known.
+"""Service layer: runs get a row at submit, before the job is known.
 
 - the job columns become optional (filled in by start_run)
 - new: step (progress), facts_md and custom_prompt (inputs), status "queued"
