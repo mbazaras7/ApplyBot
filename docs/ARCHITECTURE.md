@@ -137,9 +137,9 @@ React + TypeScript (Vite), styled with shadcn/ui and Tailwind.
 | Folder | Holds | Shared with a future phone app? |
 |---|---|---|
 | `src/api/` | The typed client (openapi-fetch), the token, cache keys, and `schema.d.ts`, **generated** from the backend's OpenAPI description | Yes |
-| `src/hooks/` | **Every** API read and write, as TanStack Query hooks (`useRun` polls a run's progress; `useProfile`, `useRuns`, `usePreview`, …) | Yes |
+| `src/hooks/` | **Every** API read and write, as TanStack Query hooks, one file per area: `profile.ts`, `runs.ts` (`useRun` polls a run's progress), `settings.ts`, plus `useSetupStep.ts` | Yes |
 | `src/lib/` | Plain functions: building the job form, turning review drafts into an edit plan | Yes |
-| `src/pages/`, `src/components/` | Layout and UI state only | No: a phone app redraws these |
+| `src/pages/`, `src/components/` | Layout and UI state only; components grouped by tab (`profile/`, `run/`, `review/`, `history/`, `settings/`) | No: a phone app redraws these |
 
 The API types come from one source: Pydantic models → `openapi.json` → `schema.d.ts`. A backend change that the frontend doesn't match is a TypeScript error, and CI fails if either generated file is out of date.
 
