@@ -12,7 +12,7 @@ from applybot.storage.history import HistoryStore, alembic_config
 from applybot.storage.models import RunStatus
 from applybot.storage.profile import ProfileStore
 
-# The run table exactly as Milestone 8's create_all made it (copied from a real database).
+# The run table exactly as create_all made it before migrations (copied from a real database).
 M8_SCHEMA = """
 CREATE TABLE run (
     id INTEGER NOT NULL, thread_id VARCHAR NOT NULL, created_at DATETIME NOT NULL,

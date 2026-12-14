@@ -42,7 +42,7 @@ class ReviewRequest(BaseModel):
     attempts: int
     can_approve: bool  # False while hand edits still fail validation
     analysis: JobAnalysis | None = None  # fit score, reasoning and gaps, shown first
-    # Every editable block, in CV order. Empty for reviews paused before Milestone 11.
+    # Every editable block, in CV order. Empty for reviews paused before it existed.
     blocks: list[ReviewBlock] = []
     low_fit: bool = False  # fit score below FIT_WARNING_BELOW: warn that the job doesn't fit
 

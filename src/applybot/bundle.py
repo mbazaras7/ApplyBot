@@ -1,17 +1,9 @@
 """Files shipped with ApplyBot: the built interface, Tectonic, its LaTeX packages and the
 embedding model.
 
-ApplyBot runs in two ways:
-
-- From the repo (`uv run applybot app`): files live in the project folder, and the tools
-  come from this computer (Tectonic on PATH, the model in ~/.cache).
-- As the packaged app (`ApplyBot.exe`, built by PyInstaller from packaging/applybot.spec):
-  PyInstaller unpacks Python, the dependencies and the data files listed in the spec into
-  one folder, and tells the program where with `sys._MEIPASS`. It also sets
-  `sys.frozen = True`, which is how a program knows it's been packaged.
-
-`bundled()` is the one place that knows the difference, so the rest of the code just asks
-"is this file shipped with me?" and falls back to the computer's own tools if not.
+In the packaged app they're in PyInstaller's folder (`sys._MEIPASS`); from the repo, in the
+project folder. `bundled()` is the one place that knows the difference; callers fall back
+to the computer's own tools when it returns None.
 """
 
 import sys

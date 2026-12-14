@@ -414,7 +414,7 @@ def test_every_route_is_documented(client: TestClient) -> None:
     assert "application/pdf" in preview["200"]["content"]
 
 
-# --- Deleting and exporting runs (Milestone 12) --------------------------------------------
+# --- Deleting and exporting runs ---------------------------------------------------------
 
 
 def test_delete_a_run(client: TestClient) -> None:

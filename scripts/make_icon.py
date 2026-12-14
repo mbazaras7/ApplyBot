@@ -2,10 +2,8 @@
 
     uv run python scripts/make_icon.py
 
-- packaging/applybot.ico   for the .exe files and the installer. Windows picks the size it
-                           needs (16 px in a title bar, 256 px in a large folder view), so
-                           one .ico holds several sizes.
-- frontend/public/icon.png the interface's favicon.
+- packaging/applybot.ico   for the .exe files and the installer (several sizes in one file)
+- frontend/public/icon.png the interface's favicon
 
 Both outputs are committed, so building the app doesn't need this script; run it again
 after changing the image.

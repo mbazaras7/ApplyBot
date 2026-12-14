@@ -395,7 +395,7 @@ def test_soften_turns_only_truthfulness_errors_into_warnings() -> None:
     assert all(p.severity == "error" for p in problems)  # the originals are unchanged
 
 
-# --- Length: the summary gets more room than bullets (Milestone 11B) ------------------------
+# --- Length: the summary gets more room than bullets ---------------------------------------
 
 SUMMARY = Block(
     id="summary.1", kind="summary", section="Summary", parent_heading=None,

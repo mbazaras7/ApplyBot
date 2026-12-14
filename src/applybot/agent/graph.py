@@ -10,9 +10,6 @@
 With a HistoryStore and a `run_id` (the row is created when the run is submitted, see
 service/runs.py), start_run fills in the job and analysis, render_diff marks the run as
 awaiting review, and write_report stores the finished files.
-
-Nodes are plain functions: they read the state and return only the keys they change.
-Routing functions only look at the state and name the next node; they never change it.
 """
 
 import json

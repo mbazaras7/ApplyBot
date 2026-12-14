@@ -1,12 +1,6 @@
-"""The Anthropic API key in the operating system's keychain.
-
-On Windows that's Credential Manager, on macOS the Keychain, on Linux the Secret Service.
-The `keyring` library talks to whichever one the computer has. Storing the key there
-instead of a text file means it's encrypted with the user's login and never sits in the
-project folder, where it could end up in a commit or a backup.
-
-Some computers have no keychain (a Linux server, a Docker container). There, `keyring`
-raises `keyring.errors.NoKeyringError` (a subclass of `keyring.errors.KeyringError`).
+"""The Anthropic API key in the operating system's keychain (via `keyring`), so it's
+encrypted with the user's login and never in a file. Computers without a keychain (a
+server, a container) raise `KeyringError`.
 """
 
 import keyring
