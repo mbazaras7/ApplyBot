@@ -1,8 +1,11 @@
 # ApplyBot
 
 [![CI](https://github.com/mbazaras7/ApplyBot/actions/workflows/ci.yml/badge.svg)](https://github.com/mbazaras7/ApplyBot/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/mbazaras7/ApplyBot)](https://github.com/mbazaras7/ApplyBot/releases/latest)
 
 **An AI agent that tailors a LaTeX CV to a job posting, without inventing experience, and with a human approving every change.**
+
+**[Download for Windows](https://github.com/mbazaras7/ApplyBot/releases/latest)** · [How it works](#how-it-works) · [Architecture](docs/ARCHITECTURE.md)
 
 > **Status:** v2 is complete: a local desktop app for Windows with an installer. v1, the command-line tool, still works alongside it. See the [roadmap](#roadmap).
 

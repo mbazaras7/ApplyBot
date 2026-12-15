@@ -5,7 +5,7 @@
 runs/
 .applybot/
 
-# Personal data (kept local; a sanitized sample CV is added later for tests)
+# Personal data (kept local; tests use the fictional tests/fixtures/sample_cv.tex)
 examples/main.tex
 tests/fixtures/Job_description_test.pdf
 
@@ -30,13 +30,10 @@ build/
 *.fdb_latexmk
 *.synctex.gz
 
-.claude
-CLAUDE.md
 # docs/ is private (milestone notes), except the architecture doc linked from the README.
 # "docs/*" (not "docs") so the exception below can re-include a file inside it.
 docs/*
 !docs/ARCHITECTURE.md
-.vibe-wise
-# Frontend (10B): dependencies and build output
+# Frontend: dependencies and build output
 frontend/node_modules/
 frontend/dist/
