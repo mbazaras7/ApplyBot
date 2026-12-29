@@ -23,7 +23,7 @@ const FAST = 20 // poll every 20 ms in tests, instead of every second
 function run(status: RunStatus, step: string | null = null): RunDetail {
   return {
     id: 7, status, step, error: null, company: 'Initech', title: 'Backend Engineer',
-    fit_score: null, created_at: '2026-11-29T10:00:00Z', updated_at: '2026-11-29T10:00:00Z',
+    fit_score: null, fit_threshold: null, created_at: '2026-11-29T10:00:00Z', updated_at: '2026-11-29T10:00:00Z',
     original_pages: null, tailored_pages: null, has_pdf: false, has_report: false,
   }
 }

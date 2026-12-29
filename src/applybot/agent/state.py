@@ -40,6 +40,7 @@ class TailorState(TypedDict, total=False):
     cv_tex: str
     facts: str
     custom_prompt: str  # the user's preferences, added below the generation rules
+    fit_threshold: int | None  # pause if the fit score is below this; None: always tailor
     job_source: str | None  # URL or file path, fetched by fetch_job
     job_text: str | None  # or the job's text, given directly
     out_root: str

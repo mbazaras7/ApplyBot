@@ -42,6 +42,7 @@ class RunDetail(BaseModel):
     company: str | None
     title: str | None
     fit_score: int | None
+    fit_threshold: int | None
     created_at: datetime
     updated_at: datetime
     original_pages: int | None
@@ -60,6 +61,7 @@ class RunDetail(BaseModel):
             company=run.company,
             title=run.title,
             fit_score=run.fit_score,
+            fit_threshold=run.fit_threshold,
             created_at=run.created_at,
             updated_at=run.updated_at,
             original_pages=run.original_pages,

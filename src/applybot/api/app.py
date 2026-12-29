@@ -184,6 +184,10 @@ def create_app(
         custom_prompt: Annotated[
             str | None, Form(description="Default: the profile's instructions")
         ] = None,
+        fit_threshold: Annotated[
+            int | None,
+            Form(ge=0, le=100, description="Pause below this fit score (default: always tailor)"),
+        ] = None,
     ) -> RunCreated:
         """Start tailoring the saved profile's CV to a job; the run continues in the
         background. A CV, facts or instructions sent here are used instead, for this run."""
@@ -214,6 +218,7 @@ def create_app(
             ),
             job_source=job_url,
             job_text=job_text,
+            fit_threshold=fit_threshold,
         )
         return RunCreated(id=manager.submit(inputs))
 
@@ -250,6 +255,29 @@ def create_app(
         """Approve, reject (with a comment) or send hand-edited text."""
         manager.decide(run_id, decision)
         return Accepted(id=run_id, status=RunStatus.queued)
+
+    @app.post(
+        "/runs/{run_id}/tailor",
+        status_code=status.HTTP_202_ACCEPTED,
+        tags=["runs"],
+        summary="Tailor a run that stopped below its fit threshold",
+        responses={404: ERROR, 409: ERROR},
+    )
+    def tailor_anyway(run_id: int) -> Accepted:
+        """Continue from the saved analysis; the job isn't read or analysed again."""
+        manager.tailor_anyway(run_id)
+        return Accepted(id=run_id, status=RunStatus.queued)
+
+    @app.post(
+        "/runs/{run_id}/dismiss",
+        tags=["runs"],
+        summary="Set aside a run that stopped below its fit threshold",
+        responses={404: ERROR, 409: ERROR},
+    )
+    def dismiss(run_id: int) -> RunDetail:
+        """The run can still be tailored later."""
+        manager.dismiss(run_id)
+        return RunDetail.of(manager.get(run_id))
 
     @app.post(
         "/runs/{run_id}/preview",

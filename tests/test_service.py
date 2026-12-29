@@ -176,6 +176,118 @@ def test_unfinished_work_is_failed_on_restart(tmp_path: Path) -> None:
     after.close()
 
 
+# --- The fit gate and the order of work (the scripted analysis scores 64) ---
+
+PICKY = INPUTS.model_copy(update={"fit_threshold": 65})
+APPROVE = ReviewDecision(action="approve")
+
+
+def test_low_fit_pauses_before_any_edits_are_written(tmp_path: Path) -> None:
+    llm = ScriptedLLM([])
+    manager = make_manager(tmp_path, llm)
+    run = manager.get(manager.submit(PICKY))
+    assert (run.status, run.fit_score, run.fit_threshold) == (RunStatus.below_fit, 64, 65)
+    assert (run.company, run.step) == ("Initech Ltd", "Below your fit threshold")
+    assert llm.edit_prompts == []
+    manager.close()
+
+
+def test_fit_equal_to_the_threshold_is_tailored(tmp_path: Path) -> None:
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME]]))
+    run_id = manager.submit(INPUTS.model_copy(update={"fit_threshold": 64}))
+    assert manager.get(run_id).status == RunStatus.awaiting_review
+    manager.close()
+
+
+@pytest.mark.parametrize("dismiss_first", [False, True])
+def test_tailor_anyway_reuses_the_analysis_after_a_restart(
+    tmp_path: Path, dismiss_first: bool
+) -> None:
+    before = make_manager(tmp_path, ScriptedLLM([]))
+    run_id = before.submit(PICKY)
+    if dismiss_first:
+        before.dismiss(run_id)
+        assert before.get(run_id).status == RunStatus.dismissed
+    before.close()
+
+    llm = ScriptedLLM([[GOOD_ACME]])
+    after = make_manager(tmp_path, llm)
+    after.tailor_anyway(run_id)
+    assert after.get(run_id).status == RunStatus.awaiting_review
+    assert (llm.extract_prompts, llm.tool_loops) == ([], [])  # nothing paid for twice
+    after.decide(run_id, APPROVE)
+    assert after.get(run_id).status == RunStatus.completed
+    after.close()
+
+
+def test_only_a_low_fit_run_can_be_tailored_anyway_or_dismissed(tmp_path: Path) -> None:
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME]]))
+    reviewing, low = manager.submit(INPUTS), manager.submit(PICKY)
+    with pytest.raises(RunStateError, match="isn't below its fit threshold"):
+        manager.tailor_anyway(reviewing)
+    with pytest.raises(RunStateError):
+        manager.dismiss(reviewing)
+    with pytest.raises(RunStateError, match="isn't waiting for review"):
+        manager.review(low)
+    manager.dismiss(low)
+    with pytest.raises(RunStateError):
+        manager.dismiss(low)
+    manager.close()
+
+
+def test_an_answer_goes_before_waiting_runs(tmp_path: Path) -> None:
+    executor = ManualExecutor()
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME], [GOOD_GLOBEX]]), executor)
+    first = manager.submit(INPUTS)
+    executor.run_next()
+    second, third = manager.submit(INPUTS), manager.submit(INPUTS)
+    manager.decide(first, APPROVE)
+
+    executor.run_next()
+    assert manager.get(first).status == RunStatus.completed
+    assert manager.get(second).status == manager.get(third).status == RunStatus.queued
+    executor.run_next()  # then the others, in order
+    assert manager.get(second).status == RunStatus.awaiting_review
+    assert manager.get(third).status == RunStatus.queued
+    manager.close()
+
+
+def test_same_company_in_the_same_second_gets_its_own_folder(tmp_path: Path) -> None:
+    manager = make_manager(tmp_path, ScriptedLLM([[GOOD_ACME], [GOOD_GLOBEX]]))
+    now = datetime(2026, 12, 22, 9, 0, 0)
+    runs = [manager.get(manager.submit(INPUTS, now)) for _ in range(2)]
+    assert [Path(run.run_dir or "").name for run in runs] == [
+        "20261222-090000_initech-ltd",
+        "20261222-090000_initech-ltd-2",
+    ]
+    manager.close()
+
+
+def test_closing_doesnt_start_waiting_work(tmp_path: Path) -> None:
+    executor = ManualExecutor()
+    llm = ScriptedLLM([[GOOD_ACME]])
+    before = make_manager(tmp_path, llm, executor)
+    reviewed, low = before.submit(INPUTS), before.submit(PICKY)
+    executor.run_next()
+    executor.run_next()
+    calls = len(llm.extract_prompts)
+    before.decide(reviewed, APPROVE)
+    before.tailor_anyway(low)
+    new = before.submit(INPUTS)
+    before.close()
+    while executor.waiting:  # what a real worker thread would still do during shutdown
+        executor.run_next()
+    assert len(llm.extract_prompts) == calls
+
+    after = make_manager(tmp_path, ScriptedLLM([]))
+    assert after.get(reviewed).status == RunStatus.awaiting_review  # answer again
+    assert after.get(low).status == RunStatus.below_fit
+    assert after.get(new).status == RunStatus.failed
+    after.decide(reviewed, APPROVE)
+    assert after.get(reviewed).status == RunStatus.completed
+    after.close()
+
+
 HAS_COMPILER = bool(shutil.which("tectonic") or shutil.which("latexmk"))
 REQUIRE_LATEX = os.environ.get("REQUIRE_LATEX") == "1"
 needs_latex = pytest.mark.skipif(

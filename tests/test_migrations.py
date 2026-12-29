@@ -33,7 +33,7 @@ INSERT INTO run VALUES (
 """
 
 
-HEAD = "0003"
+HEAD = "0004"
 
 
 def version(db: Path) -> str:
@@ -102,7 +102,7 @@ def runs_at_0002(db: Path, cvs: list[str]) -> None:
 def test_0003_moves_each_distinct_cv_into_the_cv_table(tmp_path: Path) -> None:
     db = tmp_path / "db.db"
     runs_at_0002(db, ["cv A", "cv B", "cv A"])
-    HistoryStore(db).close()  # upgrades to 0003
+    HistoryStore(db).close()  # upgrades to the latest version
 
     with sqlite3.connect(db) as conn:
         cvs = conn.execute("SELECT id, tex, created_at FROM cv ORDER BY id").fetchall()
@@ -126,3 +126,20 @@ def test_0003_downgrade_puts_the_cv_text_back(tmp_path: Path) -> None:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
     assert texts == [("cv A",), ("cv B",), ("cv A",)]
     assert not {"cv", "fact", "profile"} & tables
+
+
+def test_0004_downgrade_keeps_runs_the_old_version_can_read(tmp_path: Path) -> None:
+    db = tmp_path / "db.db"
+    runs_at_0002(db, ["cv A", "cv B"])
+    store = HistoryStore(db)
+    run = store.get_run(1)
+    assert run is not None and (run.status, run.fit_threshold) == (RunStatus.completed, None)
+    store.update_run(2, status=RunStatus.below_fit, fit_threshold=55)
+    store.close()
+
+    engine = create_engine(f"sqlite:///{db}")
+    with engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0003")
+    with sqlite3.connect(db) as conn:
+        statuses = conn.execute("SELECT status FROM run ORDER BY id").fetchall()
+    assert statuses == [("completed",), ("failed",)]

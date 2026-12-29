@@ -1,15 +1,18 @@
 """The tailoring workflow as a LangGraph state graph.
 
     START -> load_cv -> index_cv -> fetch_job -> extract_job -> analyse_and_plan
-        -> start_run -> generate_edits -> validate
+        -> start_run
+    start_run --route_after_fit--> generate_edits | fit_gate
+    fit_gate (interrupt: waits for "tailor anyway") -> generate_edits -> validate
     validate --route_after_validate--> generate_edits | drop_failing | render_diff
     drop_failing -> render_diff -> human_review (interrupt: waits for the reviewer)
     human_review --route_after_review--> compile | recheck | generate_edits
     recheck -> render_diff ;  compile -> write_report -> END
 
 With a HistoryStore and a `run_id` (the row is created when the run is submitted, see
-service/runs.py), start_run fills in the job and analysis, render_diff marks the run as
-awaiting review, and write_report stores the finished files.
+service/runs.py), start_run fills in the job and analysis (and marks the run below_fit if
+it will pause at fit_gate), render_diff marks it as awaiting review, and write_report
+stores the finished files.
 """
 
 import json
@@ -17,6 +20,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 from typing import Any, Literal
 
@@ -81,6 +85,7 @@ STEP_LABELS = {
     "extract_job": "Reading the job",
     "analyse_and_plan": "Analysing the fit",
     "start_run": "Preparing the run",
+    "fit_gate": "Below your fit threshold",
     "generate_edits": "Writing edits",
     "validate": "Checking the edits",
     "drop_failing": "Dropping edits that failed",
@@ -107,10 +112,18 @@ def sqlite_checkpointer(path: Path) -> Iterator[SqliteSaver]:
 
 
 def make_run_dir(out_root: Path, company: str | None, started: str) -> Path:
-    """`runs/20261107-153000_accenture/`."""
-    run_dir = out_root / f"{started}_{slugify(company) if company else 'unknown'}"
-    run_dir.mkdir(parents=True)
-    return run_dir
+    """`runs/20261107-153000_accenture/`, or `..._accenture-2/` if that's taken: two jobs at
+    one company can be submitted in the same second."""
+    name = f"{started}_{slugify(company) if company else 'unknown'}"
+    out_root.mkdir(parents=True, exist_ok=True)
+    for number in count(1):
+        run_dir = out_root / (name if number == 1 else f"{name}-{number}")
+        try:
+            run_dir.mkdir()
+            return run_dir
+        except FileExistsError:
+            continue
+    raise AssertionError("unreachable: count() never ends")
 
 
 def write_text(path: Path, text: str) -> None:
@@ -119,6 +132,18 @@ def write_text(path: Path, text: str) -> None:
 
 
 # --- Routing -------------------------------------------------------------------------------
+
+
+def route_after_fit(state: TailorState) -> Literal["generate_edits", "fit_gate"]:
+    """After the analysis: tailor the CV, or pause because the fit is too low.
+
+    A score equal to the threshold is good enough. Without a threshold, always tailor.
+    """
+    threshold = state.get("fit_threshold")
+    score = state["analysis"].fit_score
+    if threshold is not None and threshold > score:
+        return "fit_gate"
+    return "generate_edits"
 
 
 def route_after_validate(
@@ -211,8 +236,11 @@ class Nodes:
         write_text(run_dir / "analysis.json", state["analysis"].model_dump_json(indent=2))
         original = compile_tex(run_dir / "original.tex") if self.compile_pdf else None
         job, analysis = state["job"], state["analysis"]
+        # Recorded here, not in fit_gate: that node re-runs from the top on resume.
+        paused = route_after_fit(state) == "fit_gate"
         self.record(
             state,
+            status=RunStatus.below_fit if paused else RunStatus.running,
             company=job.company,
             title=job.title,
             fit_score=analysis.fit_score,
@@ -222,6 +250,11 @@ class Nodes:
             original_pages=original.page_count if original else None,
         )
         return {"run_dir": str(run_dir), "original": original, "attempts": 0}
+
+    def fit_gate(self, state: TailorState) -> TailorState:
+        """Only reached below the threshold: pause until the user says to tailor anyway."""
+        interrupt(state["analysis"].fit_score)
+        return {}
 
     def generate_edits(self, state: TailorState) -> TailorState:
         comment = state.get("reviewer_comment")
@@ -381,7 +414,7 @@ def build_graph(
     graph = StateGraph(TailorState)
     for name in (
         "load_cv", "index_cv", "fetch_job", "extract_job", "analyse_and_plan", "start_run",
-        "generate_edits", "validate", "drop_failing", "render_diff", "human_review",
+        "fit_gate", "generate_edits", "validate", "drop_failing", "render_diff", "human_review",
         "recheck", "compile", "write_report",
     ):  # fmt: skip
         graph.add_node(name, getattr(nodes, name))
@@ -392,7 +425,8 @@ def build_graph(
     graph.add_edge("fetch_job", "extract_job")
     graph.add_edge("extract_job", "analyse_and_plan")
     graph.add_edge("analyse_and_plan", "start_run")
-    graph.add_edge("start_run", "generate_edits")
+    graph.add_conditional_edges("start_run", route_after_fit, ["generate_edits", "fit_gate"])
+    graph.add_edge("fit_gate", "generate_edits")
     graph.add_edge("generate_edits", "validate")
     graph.add_conditional_edges(
         "validate", route_after_validate, ["render_diff", "generate_edits", "drop_failing"]
