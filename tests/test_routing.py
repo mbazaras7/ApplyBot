@@ -2,10 +2,12 @@
 
 import pytest
 
-from applybot.agent.graph import route_after_review, route_after_validate
+from applybot.agent.graph import route_after_fit, route_after_review, route_after_validate
 from applybot.agent.state import ReviewDecision, TailorState
+from applybot.tools.analyse import JobAnalysis
 from applybot.tools.validate import Problem
 
+ANALYSIS = JobAnalysis(findings=[], fit_score=60, fit_reasoning="")
 ERROR = Problem(block_id="exp.x.1", rule="numbers", message="numbers must stay unchanged")
 WARNING = Problem(block_id="exp.x.1", rule="noop", message="barely changes", severity="warning")
 
@@ -32,3 +34,22 @@ def test_route_after_validate(problems: list[Problem], attempts: int, expected: 
 def test_route_after_review(action: str, expected: str) -> None:
     state: TailorState = {"decision": ReviewDecision.model_validate({"action": action})}
     assert route_after_review(state) == expected
+
+
+@pytest.mark.parametrize(
+    ("threshold", "expected"),
+    [
+        (None, "generate_edits"),  # no threshold: always tailor
+        (0, "generate_edits"),
+        (59, "generate_edits"),
+        (60, "generate_edits"),  # equal is good enough
+        (61, "fit_gate"),
+    ],
+)
+def test_route_after_fit(threshold: int | None, expected: str) -> None:
+    assert route_after_fit({"analysis": ANALYSIS, "fit_threshold": threshold}) == expected
+
+
+def test_route_after_fit_with_no_threshold_in_the_state() -> None:
+    """Runs saved before thresholds existed don't have the key at all."""
+    assert route_after_fit({"analysis": ANALYSIS}) == "generate_edits"

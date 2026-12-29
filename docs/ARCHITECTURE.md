@@ -40,7 +40,9 @@ graph TD
     fetch_job --> extract_job
     extract_job --> analyse_and_plan
     analyse_and_plan --> start_run
-    start_run --> generate_edits
+    start_run -.->|fit at or above the threshold, or none set| generate_edits
+    start_run -.->|fit below the threshold| fit_gate
+    fit_gate -->|tailor anyway| generate_edits
     generate_edits --> validate
     validate -.->|passed| render_diff
     validate -.->|errors, retries left| generate_edits
@@ -62,6 +64,7 @@ graph TD
 | `fetch_job`, `extract_job` | Gets the posting's text (URL, PDF, HTML or text), then extracts structured requirements with LLM structured output |
 | `analyse_and_plan` | A tool-use loop: the model calls `search_cv` per requirement, then classifies each as strength / rewrite target / gap and scores the overall fit (0-100) |
 | `start_run` | Creates `runs/<timestamp>_<company>/`, saves the inputs, compiles the original for its page count |
+| `fit_gate` | Only for a run with a fit threshold that scored below it: pauses the graph (`interrupt`) until the user says to tailor anyway, which continues from the saved analysis |
 | `generate_edits` | The model returns edits keyed by block ID, guided by the analysis, the user's facts and their instructions |
 | `validate` | Deterministic checks; failures are fed back for up to 2 retries, then the failing edits are dropped (and shown to the reviewer as rejected suggestions) |
 | `render_diff`, `human_review` | Builds the review (the fit, every editable block, the diffs, problems), then pauses the graph (`interrupt`) until the reviewer answers |
@@ -101,12 +104,14 @@ scripts/              OpenAPI export, fit-threshold calibration, the README scre
 ```
 POST /runs  ──202 {id}──>  poll GET /runs/{id}  (queued → running: "Analysing the fit" …)
    → awaiting_review:  GET /runs/{id}/review  →  POST /runs/{id}/decision  (approve | edit | reject)
+   → below_fit:        POST /runs/{id}/tailor  or  POST /runs/{id}/dismiss   (only with a fit_threshold)
    → completed:        GET /runs/{id}/pdf,  GET /runs/{id}/report
 ```
 
 | Endpoint | Does |
 |---|---|
-| `POST /runs` | Start a run. Only the job is needed (URL, text or file); the saved profile supplies the CV, facts and instructions. Inputs are checked before the run starts (400 for a bad CV or job file) |
+| `POST /runs` | Start a run. Only the job is needed (URL, text or file); the saved profile supplies the CV, facts and instructions. Inputs are checked before the run starts (400 for a bad CV or job file). With a `fit_threshold`, the run pauses instead of tailoring if it scores lower |
+| `POST /runs/{id}/tailor`, `POST /runs/{id}/dismiss` | For a run paused below its threshold: tailor it anyway, or set it aside (409 for other runs). A dismissed run can still be tailored |
 | `GET /runs`, `GET /runs/{id}` | History summaries; one run's status, step, error and results (no file contents) |
 | `GET /runs/{id}/review`, `POST /runs/{id}/decision` | The review; the reviewer's answer (409 unless the run is waiting for review) |
 | `POST /runs/{id}/preview` | Compile the CV with the given edits and return the PDF, saving nothing (structural errors → 422 with the problems) |
@@ -116,7 +121,7 @@ POST /runs  ──202 {id}──>  poll GET /runs/{id}  (queued → running: "An
 | `GET /profile`, `PUT /profile/cv`, `PUT /profile/instructions`, `/profile/facts` | The saved base CV, facts and instructions |
 | `GET` / `PUT /settings`, `DELETE /settings/api-key`, `GET /settings/models` | The model and the API key (checked with Anthropic before it's saved, never sent back), and the models the key can use |
 
-**No request waits for the LLM.** A `RunManager` runs the work on **one background thread**, in the order it was submitted (on a small machine, two runs at once would compete for memory). Each piece of work runs the graph to its next pause or to the end, recording each step it starts; clients poll. The review is read back from the checkpoint, so a run waiting for review survives the app closing. Work that was queued or running when the app stopped is marked failed on the next start.
+**No request waits for the LLM.** A `RunManager` runs the work on **one background thread** (on a small machine, two runs at once would compete for memory). Waiting work sits in a priority queue: the user's answers go before new runs, otherwise first come, first served. Each piece of work runs the graph to its next pause or to the end, recording each step it starts; clients poll. The review is read back from the checkpoint, so a run waiting for review survives the app closing. When the app closes, the running work finishes and the rest isn't started: a run with a waiting answer goes back to being paused, and queued new runs are marked failed on the next start (as is anything running during a crash).
 
 ---
 
@@ -182,7 +187,7 @@ Every run also writes a folder (`runs/<timestamp>_<company>/`), in the project f
 
 ### A run's life in the database
 
-A run's row is created the moment it's submitted, so even a run that fails while reading the job is in the history. Its status moves `queued → running → awaiting_review → … → completed` (or `compile_failed` / `failed`, with the error), and `step` says what it's doing now. `start_run` fills in the job and analysis, `render_diff` marks the run as awaiting review, and `write_report` stores the files. None of these writes happen in `human_review`, because that node re-runs from the top when a paused run resumes. A run keeps its facts and instructions as text, so it still shows what it used after the profile changes.
+A run's row is created the moment it's submitted, so even a run that fails while reading the job is in the history. Its status moves `queued → running → awaiting_review → … → completed` (or `compile_failed` / `failed`, with the error; or `below_fit`, then possibly `dismissed`), and `step` says what it's doing now. `start_run` fills in the job and analysis (and marks a low score as `below_fit`), `render_diff` marks the run as awaiting review, and `write_report` stores the files. None of these writes happen in `human_review` or `fit_gate`, because those nodes re-run from the top when a paused run resumes. A run keeps its facts and instructions as text, so it still shows what it used after the profile changes.
 
 Deleting a run removes its row, its checkpoints and its folder, but a folder only if it's **inside ApplyBot's own runs folder**, so a wrong stored path can never delete anything else.
 

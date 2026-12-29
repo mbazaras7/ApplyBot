@@ -2,12 +2,13 @@
 
 A run's life:
     submit_run   -> history row (queued) + the graph's first input
-    advance      -> runs the graph until it pauses for review or finishes
+    advance      -> runs the graph until it pauses or finishes
     (review)     -> advance again with Command(resume=decision)
 
-`RunManager` does this in the background for the API: one worker thread runs the
-queued work in order, and every step's state is saved in checkpoints.db, so a run
-waiting for review can be picked up again after a restart.
+A run also pauses if its fit score is below its threshold, until the user says to tailor
+anyway. `RunManager` does all this in the background for the API: one worker thread, the
+user's answers before new runs. Every step's state is saved in checkpoints.db, so a
+paused run can be picked up again after a restart.
 """
 
 import logging
@@ -17,13 +18,16 @@ import tempfile
 import uuid
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import IntEnum
+from itertools import count
 from pathlib import Path
+from queue import Empty, PriorityQueue
 from typing import Any, TypeVar
 
 from langgraph.types import Command
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from applybot.agent.graph import (
     RECURSION_LIMIT,
@@ -64,6 +68,7 @@ class RunInputs(BaseModel):
     custom_prompt: str = ""
     job_source: str | None = None  # a URL (or, from the CLI, a file path or "-")
     job_text: str | None = None
+    fit_threshold: int | None = Field(default=None, ge=0, le=100)  # pause below this score
 
 
 class RunNotFoundError(LookupError):
@@ -120,6 +125,7 @@ def submit_run(
             cv_id=cv.id,
             facts_md=inputs.facts,
             custom_prompt=inputs.custom_prompt,
+            fit_threshold=inputs.fit_threshold,
         )
     )
     initial: TailorState = {
@@ -128,6 +134,7 @@ def submit_run(
         "cv_tex": inputs.cv_tex,
         "facts": inputs.facts,
         "custom_prompt": inputs.custom_prompt,
+        "fit_threshold": inputs.fit_threshold,
         "job_source": inputs.job_source,
         "job_text": inputs.job_text,
         "out_root": str(out_root),
@@ -138,7 +145,8 @@ def submit_run(
 
 @dataclass
 class Progress:
-    """Where the graph stopped: waiting for review (`review` set) or finished."""
+    """Where the graph stopped: waiting for review (`review` set), below the fit
+    threshold, or finished."""
 
     values: dict[str, Any]
     review: ReviewRequest | None
@@ -156,25 +164,48 @@ def advance(
         if "input" in event:
             store.update_run(run_id, step=STEP_LABELS.get(event["name"], event["name"]))
     snapshot = graph.get_state(config)
-    if snapshot.interrupts:  # paused at human_review
-        return Progress(snapshot.values, snapshot.interrupts[0].value)
+    if snapshot.interrupts:  # paused at human_review or fit_gate
+        paused_with = snapshot.interrupts[0].value
+        review = paused_with if isinstance(paused_with, ReviewRequest) else None
+        return Progress(snapshot.values, review)
     store.update_run(run_id, step=None)
     return Progress(snapshot.values, None)
 
 
 def record_failure(store: HistoryStore, run_id: int, error: BaseException) -> None:
-    """Mark a run failed, unless it was waiting for review (then it can still resume)."""
+    """Mark a run failed, unless it was waiting for the user (then it can still resume)."""
     run = store.get_run(run_id)
     if run is not None and run.status in (RunStatus.queued, RunStatus.running):
         message = str(error) or type(error).__name__
         store.update_run(run_id, status=RunStatus.failed, step=None, error=message)
 
 
+class Priority(IntEnum):
+    """Which waiting work goes first (lowest number)."""
+
+    answer = 0  # the user answered a paused run and is waiting for the result
+    new_run = 1
+
+
+@dataclass(order=True)
+class Work:
+    """One piece of waiting work, compared by priority and then by arrival."""
+
+    priority: Priority
+    number: int
+    run_id: int = field(compare=False)
+    thread_id: str = field(compare=False)
+    graph_input: Any = field(compare=False)
+    # For an answer: the run's status before it, put back if the app closes first.
+    paused_status: RunStatus | None = field(default=None, compare=False)
+
+
 class RunManager:
     """Runs tailoring jobs in the background for the API.
 
-    One worker thread (by default) runs the work in submission order: on a small laptop
-    two runs at once would compete for memory, and the embedding model is shared.
+    One worker thread (by default): on a small laptop two runs at once would compete for
+    memory, and the embedding model is shared. The user's answers go before new runs, so
+    approving a CV doesn't wait for every queued job.
     """
 
     def __init__(
@@ -194,10 +225,20 @@ class RunManager:
         self.compile_pdf = compile_pdf
         self.embedder = embedder or FastEmbedder()  # loads its model on first use
         self.executor = executor or ThreadPoolExecutor(max_workers=1)
+        self.waiting: PriorityQueue[Work] = PriorityQueue()
+        self.numbers = count()
         # Work queued or running in a previous process is gone: record it as failed.
         self.store.mark_interrupted()
 
     def close(self) -> None:
+        """Let the running work finish, but don't start what's still waiting.
+
+        A run whose answer was waiting goes back to being paused, so the user can answer
+        again. New runs stay queued; the next start marks them as interrupted.
+        """
+        while (work := self.next_work()) is not None:
+            if work.paused_status is not None:
+                self.store.update_run(work.run_id, status=work.paused_status)
         self.executor.shutdown(wait=True)
         self.store.close()
 
@@ -209,8 +250,30 @@ class RunManager:
 
     def submit(self, inputs: RunInputs, now: datetime | None = None) -> int:
         run_id, initial = submit_run(self.store, inputs, self.out_root, now)
-        self.executor.submit(self.work, run_id, initial["thread_id"], initial)
+        self.enqueue(Priority.new_run, run_id, initial["thread_id"], initial)
         return run_id
+
+    def enqueue(
+        self,
+        priority: Priority,
+        run_id: int,
+        thread_id: str,
+        graph_input: Any,
+        paused_status: RunStatus | None = None,
+    ) -> None:
+        self.waiting.put(
+            Work(priority, next(self.numbers), run_id, thread_id, graph_input, paused_status)
+        )
+        # Not "do this work" but "do the most important waiting work": by the time the
+        # worker is free, something with a higher priority may have arrived.
+        self.executor.submit(self.work_next)
+
+    def answer(self, run: Run, value: Any) -> None:
+        """Resume a paused run with the user's answer, in the background."""
+        assert run.id is not None
+        self.store.update_run(run.id, status=RunStatus.queued)
+        resume: Command[Any] = Command(resume=value)
+        self.enqueue(Priority.answer, run.id, run.thread_id, resume, paused_status=run.status)
 
     def snapshot(self, run: Run) -> Any:
         """The run's saved state, read from the checkpoint. Needs no LLM, so it works even
@@ -257,8 +320,18 @@ class RunManager:
         run = self.awaiting_review(run_id)
         if decision.action == "approve" and not self.review(run_id).can_approve:
             raise RunStateError("Can't approve while the hand edits have errors.")
-        self.store.update_run(run_id, status=RunStatus.queued)
-        self.executor.submit(self.work, run_id, run.thread_id, Command(resume=decision))
+        self.answer(run, decision)
+
+    def tailor_anyway(self, run_id: int) -> None:
+        """Tailor a run that stopped below its fit threshold. It continues from the saved
+        analysis, so the job isn't read or analysed again."""
+        self.answer(self.in_status(run_id, RunStatus.below_fit, RunStatus.dismissed), "tailor")
+
+    def dismiss(self, run_id: int) -> None:
+        """Set a below-threshold run aside. Only its status changes: the graph stays
+        paused, so it can still be tailored later."""
+        self.in_status(run_id, RunStatus.below_fit)
+        self.store.update_run(run_id, status=RunStatus.dismissed)
 
     def delete(self, run_id: int) -> None:
         """Delete a run: its history row, its saved state and its run folder.
@@ -304,6 +377,12 @@ class RunManager:
             raise RunStateError(f"Run {run_id} isn't waiting for review (it's {run.status}).")
         return run
 
+    def in_status(self, run_id: int, *allowed: RunStatus) -> Run:
+        run = self.get(run_id)
+        if run.status not in allowed:
+            raise RunStateError(f"Run {run_id} isn't below its fit threshold (it's {run.status}).")
+        return run
+
     def graph(self, saver: Any) -> Any:
         return build_graph(
             self.llm_factory(),
@@ -313,14 +392,26 @@ class RunManager:
             checkpointer=saver,
         )
 
-    def work(self, run_id: int, thread_id: str, graph_input: Any) -> None:
-        """One piece of background work: advance the run to its next pause or the end."""
+    def next_work(self) -> Work | None:
+        try:
+            return self.waiting.get_nowait()
+        except Empty:
+            return None
+
+    def work_next(self) -> None:
+        """Take the most important waiting work and advance its run to its next pause or
+        the end."""
+        work = self.next_work()
+        if work is None:  # dropped by close()
+            return
         try:
             with sqlite_checkpointer(self.checkpoints) as saver:
-                advance(self.graph(saver), self.store, run_id, thread_id, graph_input)
+                advance(
+                    self.graph(saver), self.store, work.run_id, work.thread_id, work.graph_input
+                )
         except Exception as error:  # a background thread has nobody to raise to
-            log.exception("Run %s failed", run_id)
-            record_failure(self.store, run_id, error)
+            log.exception("Run %s failed", work.run_id)
+            record_failure(self.store, work.run_id, error)
 
 
 def is_inside(path: Path, folder: Path) -> bool:

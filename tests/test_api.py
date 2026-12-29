@@ -71,6 +71,27 @@ def test_health(client: TestClient) -> None:
     assert client.get("/health").json() == {"status": "ok"}
 
 
+def test_low_fit_run_over_http(client: TestClient) -> None:
+    run_id = start(client, job_text="Backend job", fit_threshold="65")
+    run = client.get(f"/runs/{run_id}").json()
+    assert (run["status"], run["fit_score"], run["fit_threshold"]) == ("below_fit", 64, 65)
+    assert client.get(f"/runs/{run_id}/review").status_code == 409
+
+    assert client.post(f"/runs/{run_id}/dismiss").json()["status"] == "dismissed"
+    assert client.post(f"/runs/{run_id}/dismiss").status_code == 409
+    response = client.post(f"/runs/{run_id}/tailor")
+    assert (response.status_code, response.json()) == (202, {"id": run_id, "status": "queued"})
+    assert client.get(f"/runs/{run_id}").json()["status"] == "awaiting_review"
+    assert client.post(f"/runs/{run_id}/tailor").status_code == 409
+    assert client.post("/runs/999/tailor").status_code == 404
+
+
+@pytest.mark.parametrize("threshold", ["-1", "101", "high"])
+def test_bad_fit_threshold_is_refused(client: TestClient, threshold: str) -> None:
+    form = {"job_text": "Backend job", "fit_threshold": threshold}
+    assert client.post("/runs", files=cv_upload(), data=form).status_code == 422
+
+
 def test_full_run_over_http(client: TestClient) -> None:
     run_id = start(client, job_text="Backend job", facts="I know Rust.", custom_prompt="Be brief.")
 

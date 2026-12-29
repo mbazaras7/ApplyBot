@@ -24,6 +24,8 @@ class RunStatus(StrEnum):
     completed = "completed"  # approved, compiled (or compiling was off) and reported
     compile_failed = "compile_failed"  # approved, but the tailored CV didn't compile
     failed = "failed"  # stopped by an error; see `error`
+    below_fit = "below_fit"  # paused: the fit score is under the run's threshold (resumable)
+    dismissed = "dismissed"  # below_fit, and the user isn't interested (still resumable)
 
 
 class Cv(SQLModel, table=True):
@@ -98,6 +100,7 @@ class Run(SQLModel, table=True):
     cv_id: int = Field(foreign_key="cv.id", index=True)
     facts_md: str = ""
     custom_prompt: str = ""
+    fit_threshold: int | None = None  # pause below this score instead of tailoring
 
     # Outputs, filled in when the run finishes
     edits_json: str | None = None
