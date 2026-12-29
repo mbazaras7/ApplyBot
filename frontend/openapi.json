@@ -73,6 +73,20 @@
             "description": "Default: the profile's facts",
             "title": "Facts"
           },
+          "fit_threshold": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pause below this fit score (default: always tailor)",
+            "title": "Fit Threshold"
+          },
           "job_file": {
             "anyOf": [
               {
@@ -753,6 +767,17 @@
             ],
             "title": "Fit Score"
           },
+          "fit_threshold": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Threshold"
+          },
           "has_pdf": {
             "title": "Has Pdf",
             "type": "boolean"
@@ -826,6 +851,7 @@
           "company",
           "title",
           "fit_score",
+          "fit_threshold",
           "created_at",
           "updated_at",
           "original_pages",
@@ -843,7 +869,9 @@
           "awaiting_review",
           "completed",
           "compile_failed",
-          "failed"
+          "failed",
+          "below_fit",
+          "dismissed"
         ],
         "title": "RunStatus",
         "type": "string"
@@ -1604,6 +1632,69 @@
         ]
       }
     },
+    "/runs/{run_id}/dismiss": {
+      "post": {
+        "description": "The run can still be tailored later.",
+        "operationId": "dismiss_runs__run_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set aside a run that stopped below its fit threshold",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
     "/runs/{run_id}/export": {
       "post": {
         "operationId": "export_run_runs__run_id__export_post",
@@ -1914,6 +2005,69 @@
         "summary": "The edits waiting for review",
         "tags": [
           "review"
+        ]
+      }
+    },
+    "/runs/{run_id}/tailor": {
+      "post": {
+        "description": "Continue from the saved analysis; the job isn't read or analysed again.",
+        "operationId": "tailor_anyway_runs__run_id__tailor_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tailor a run that stopped below its fit threshold",
+        "tags": [
+          "runs"
         ]
       }
     },

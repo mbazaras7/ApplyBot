@@ -8,4 +8,6 @@ export const STATUS_LABELS: Record<RunDetail['status'], string> = {
   completed: 'Done',
   compile_failed: "Approved, but the PDF didn't compile",
   failed: 'Failed',
+  below_fit: 'Below your fit threshold',
+  dismissed: 'Dismissed',
 }
