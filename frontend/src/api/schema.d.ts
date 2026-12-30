@@ -21,6 +21,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The collected jobs, newest first */
+        get: operations["get_inbox_inbox_get"];
+        put?: never;
+        /**
+         * Add jobs
+         * @description Links are read in the background, free of charge; nothing is checked yet. A job
+         *     that can't be added is listed in `skipped` and doesn't stop the others.
+         */
+        post: operations["add_to_inbox_inbox_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inbox/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check jobs' fit, and tailor the good ones
+         * @description Starts one run per job with the saved profile. Jobs scoring below the threshold
+         *     stop before any edits are written. If one job can't be checked, none is started.
+         */
+        post: operations["check_inbox_inbox_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inbox/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a job from the inbox (its run stays in the history) */
+        delete: operations["remove_inbox_job_inbox__job_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inbox/{job_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read a job's link again */
+        post: operations["retry_inbox_job_inbox__job_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inbox/{job_id}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The text read for a job */
+        get: operations["get_inbox_text_inbox__job_id__text_get"];
+        /**
+         * Give a job's text yourself
+         * @description For a site that couldn't be read. Your text is used as it is.
+         */
+        put: operations["put_inbox_text_inbox__job_id__text_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profile": {
         parameters: {
             query?: never;
@@ -309,7 +407,7 @@ export interface paths {
          * @description Change the model and/or the API key. A new key is checked with Anthropic first,
          *     and nothing is saved if it's rejected.
          */
-        put: operations["update_settings_settings_put"];
+        put: operations["put_settings_settings_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -366,6 +464,24 @@ export interface components {
             /** Id */
             id: number;
             status: components["schemas"]["RunStatus"];
+        };
+        /** Body_add_to_inbox_inbox_post */
+        Body_add_to_inbox_inbox_post: {
+            /**
+             * Files
+             * @description PDF, HTML or text files
+             */
+            files?: string[] | null;
+            /**
+             * Links
+             * @description Links, one per line
+             */
+            links?: string | null;
+            /**
+             * Text
+             * @description One job's text
+             */
+            text?: string | null;
         };
         /** Body_put_cv_profile_cv_put */
         Body_put_cv_profile_cv_put: {
@@ -506,6 +622,87 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** InboxAdded */
+        InboxAdded: {
+            /** Jobs */
+            jobs: components["schemas"]["InboxJobView"][];
+            /** Skipped */
+            skipped: components["schemas"]["InboxSkipped"][];
+        };
+        /** InboxCheck */
+        InboxCheck: {
+            /** Fit Threshold */
+            fit_threshold: number;
+            /** Job Ids */
+            job_ids: number[];
+        };
+        /** InboxJobView */
+        InboxJobView: {
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Error */
+            error: string | null;
+            /** Excerpt */
+            excerpt: string | null;
+            /** Filename */
+            filename: string | null;
+            /** Id */
+            id: number;
+            run: components["schemas"]["InboxRun"] | null;
+            state: components["schemas"]["InboxState"];
+            /** Url */
+            url: string | null;
+        };
+        /**
+         * InboxRun
+         * @description What the inbox shows of a job's run.
+         */
+        InboxRun: {
+            /** Company */
+            company: string | null;
+            /** Error */
+            error: string | null;
+            /** Fit Score */
+            fit_score: number | null;
+            /** Fit Threshold */
+            fit_threshold: number | null;
+            /** Gaps */
+            gaps: string[];
+            /** Id */
+            id: number;
+            status: components["schemas"]["RunStatus"];
+            /** Step */
+            step: string | null;
+            /** Title */
+            title: string | null;
+        };
+        /** InboxSkipped */
+        InboxSkipped: {
+            /** Item */
+            item: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * InboxState
+         * @enum {string}
+         */
+        InboxState: "reading" | "ready" | "needs_text";
+        /** InboxText */
+        InboxText: {
+            /** Text */
+            text: string;
+        };
+        /** InboxView */
+        InboxView: {
+            /** Fit Threshold */
+            fit_threshold: number;
+            /** Jobs */
+            jobs: components["schemas"]["InboxJobView"][];
         };
         /** InstructionsUpdate */
         InstructionsUpdate: {
@@ -793,6 +990,317 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+        };
+    };
+    get_inbox_inbox_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxView"];
+                };
+            };
+        };
+    };
+    add_to_inbox_inbox_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_add_to_inbox_inbox_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxAdded"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_inbox_inbox_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxCheck"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_inbox_job_inbox__job_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_inbox_job_inbox__job_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxJobView"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_inbox_text_inbox__job_id__text_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxText"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_inbox_text_inbox__job_id__text_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxText"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxJobView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1582,7 +2090,7 @@ export interface operations {
             };
         };
     };
-    update_settings_settings_put: {
+    put_settings_settings_put: {
         parameters: {
             query?: never;
             header?: never;
