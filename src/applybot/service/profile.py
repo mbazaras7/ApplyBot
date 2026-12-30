@@ -1,6 +1,8 @@
 """Turning the saved profile into a run's inputs."""
 
+from applybot.service.runs import RunInputs
 from applybot.storage.models import Fact, FactKind
+from applybot.storage.profile import ProfileStore
 
 # The order and headings facts are shown to the model in.
 KIND_TITLES = {
@@ -10,6 +12,34 @@ KIND_TITLES = {
     FactKind.course: "Courses",
     FactKind.other: "Other",
 }
+
+
+class NoCvError(ValueError):
+    """There's no saved CV to tailor."""
+
+
+def profile_inputs(
+    store: ProfileStore,
+    *,
+    cv: tuple[str, str] | None = None,
+    facts: str | None = None,
+    custom_prompt: str | None = None,
+) -> RunInputs:
+    """A run's inputs from the saved profile, apart from the job. A CV (its text and file
+    name), facts or instructions given here are used instead of the saved ones."""
+    if cv is None:
+        saved = store.active_cv()
+        if saved is None:
+            raise NoCvError("No base CV yet: upload one to your profile first.")
+        cv = saved.tex, saved.filename
+    return RunInputs(
+        cv_tex=cv[0],
+        cv_filename=cv[1],
+        facts=facts if facts is not None else facts_text(store.list_facts()),
+        custom_prompt=(
+            custom_prompt if custom_prompt is not None else store.get_profile().instructions
+        ),
+    )
 
 
 def facts_text(facts: list[Fact]) -> str:
