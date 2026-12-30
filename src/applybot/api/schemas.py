@@ -1,11 +1,13 @@
 """What the API sends back. Requests reuse the app's own models (e.g. ReviewDecision)."""
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field, SecretStr
 
 from applybot.service.settings import KeySource
-from applybot.storage.models import Cv, Fact, FactKind, Run, RunStatus
+from applybot.storage.models import Cv, Fact, FactKind, InboxJob, InboxState, Run, RunStatus
+from applybot.tools.analyse import JobAnalysis
 from applybot.tools.validate import Problem
 
 
@@ -69,6 +71,93 @@ class RunDetail(BaseModel):
             has_pdf=run.tailored_pdf is not None,
             has_report=run.report_md is not None,
         )
+
+
+# --- Inbox -------------------------------------------------------------------------------
+
+EXCERPT_LENGTH = 120
+
+
+class InboxRun(BaseModel):
+    """What the inbox shows of a job's run."""
+
+    id: int
+    status: RunStatus
+    step: str | None
+    error: str | None
+    company: str | None
+    title: str | None
+    fit_score: int | None
+    fit_threshold: int | None
+    gaps: list[str]  # requirements the CV shows nothing for
+
+    @classmethod
+    def of(cls, row: Any) -> "InboxRun":
+        findings = (
+            JobAnalysis.model_validate_json(row.analysis_json).findings if row.analysis_json else []
+        )
+        return cls(
+            id=row.id,
+            status=row.status,
+            step=row.step,
+            error=row.error,
+            company=row.company,
+            title=row.title,
+            fit_score=row.fit_score,
+            fit_threshold=row.fit_threshold,
+            gaps=[finding.requirement for finding in findings if finding.kind == "gap"],
+        )
+
+
+class InboxJobView(BaseModel):
+    id: int
+    added_at: datetime
+    url: str | None
+    filename: str | None
+    excerpt: str | None  # the text's start, to recognise a job before it's checked
+    state: InboxState
+    error: str | None
+    run: InboxRun | None
+
+    @classmethod
+    def of(cls, job: InboxJob, run_row: Any = None) -> "InboxJobView":
+        assert job.id is not None
+        return cls(
+            id=job.id,
+            added_at=job.added_at,
+            url=job.url,
+            filename=job.filename,
+            excerpt=" ".join(job.text[: EXCERPT_LENGTH * 2].split())[:EXCERPT_LENGTH]
+            if job.text
+            else None,
+            state=job.state,
+            error=job.error,
+            run=InboxRun.of(run_row) if run_row is not None else None,
+        )
+
+
+class InboxView(BaseModel):
+    jobs: list[InboxJobView]  # newest first
+    fit_threshold: int  # as last used
+
+
+class InboxSkipped(BaseModel):
+    item: str  # the link or file name
+    reason: str
+
+
+class InboxAdded(BaseModel):
+    jobs: list[InboxJobView]
+    skipped: list[InboxSkipped]
+
+
+class InboxText(BaseModel):
+    text: str = Field(max_length=200_000)
+
+
+class InboxCheck(BaseModel):
+    job_ids: list[int] = Field(min_length=1)
+    fit_threshold: int = Field(ge=0, le=100)
 
 
 class SettingsView(BaseModel):

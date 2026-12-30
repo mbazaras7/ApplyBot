@@ -27,6 +27,12 @@ from applybot.api.schemas import (
     ExportResult,
     FactIn,
     FactView,
+    InboxAdded,
+    InboxCheck,
+    InboxJobView,
+    InboxSkipped,
+    InboxText,
+    InboxView,
     InstructionsUpdate,
     KeyDeleted,
     PreviewFailure,
@@ -39,12 +45,12 @@ from applybot.api.schemas import (
 from applybot.latex.compiler import CompilerNotFoundError
 from applybot.latex.parser import LatexParseError, parse
 from applybot.review.diff import ReviewRequest
+from applybot.service.inbox import Added, InboxJobNotFoundError, InboxManager, InboxStateError
 from applybot.service.keychain import KeychainError, delete_api_key, save_api_key
-from applybot.service.profile import facts_text
+from applybot.service.profile import NoCvError, profile_inputs
 from applybot.service.runs import (
     ExportError,
     PreviewError,
-    RunInputs,
     RunManager,
     RunNotFoundError,
     RunStateError,
@@ -54,11 +60,11 @@ from applybot.service.settings import (
     InvalidKeyError,
     ModelChoice,
     SdkFactory,
-    Settings,
     list_models,
+    load_settings,
     resolve_api_key,
     resolve_model,
-    save_settings,
+    update_settings,
 )
 from applybot.storage.models import RunStatus, RunSummary
 from applybot.storage.profile import ProfileStore
@@ -68,7 +74,7 @@ from applybot.tools.generate_edits import EditPlan
 OptionalText = Annotated[str | None, Form()]
 DEV_ORIGIN = "http://localhost:5173"  # Vite, the React development server
 # With a token, every path starting with one of these needs it (not /health or the app).
-PROTECTED = ("/runs", "/settings", "/profile", "/docs", "/redoc", "/openapi.json")
+PROTECTED = ("/runs", "/inbox", "/settings", "/profile", "/docs", "/redoc", "/openapi.json")
 PLACEHOLDER = """<!doctype html><title>ApplyBot</title>
 <body style="font-family: system-ui; margin: 3rem">
 <h1>ApplyBot is running</h1>
@@ -86,18 +92,23 @@ def create_app(
     *,
     token: str | None = None,
     frontend: Path | None = None,
+    inbox: InboxManager | None = None,
 ) -> FastAPI:
     """The API over `manager`'s runs, with settings kept in `data_folder`.
 
     `sdk_factory` makes the Anthropic client used to check keys and list models
     (a fake in tests). With a `token`, API calls must send `Authorization: Bearer
     <token>`. `frontend` is the folder of the built React app, served at `/`.
+    `inbox` is given by tests, to read links without the network.
     """
     profile = ProfileStore(manager.store.engine)
+    jobs = inbox or InboxManager(manager)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        jobs.start()
         yield
+        jobs.close()
         manager.close()  # on shutdown: let the running step finish, close the files
 
     app = FastAPI(title="ApplyBot", lifespan=lifespan)
@@ -133,15 +144,18 @@ def create_app(
 
     # Errors from the service become HTTP status codes in one place.
     @app.exception_handler(RunNotFoundError)
-    def not_found(request: Request, error: RunNotFoundError) -> JSONResponse:
+    @app.exception_handler(InboxJobNotFoundError)
+    def not_found(request: Request, error: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=status.HTTP_404_NOT_FOUND)
 
     @app.exception_handler(RunStateError)
-    def conflict(request: Request, error: RunStateError) -> JSONResponse:
+    @app.exception_handler(InboxStateError)
+    def conflict(request: Request, error: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=status.HTTP_409_CONFLICT)
 
     @app.exception_handler(ExportError)
-    def export_failed(request: Request, error: ExportError) -> JSONResponse:
+    @app.exception_handler(NoCvError)
+    def refused(request: Request, error: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=status.HTTP_400_BAD_REQUEST)
 
     @app.exception_handler(InvalidKeyError)
@@ -196,31 +210,20 @@ def create_app(
         # Only web addresses: a file path here would let a caller read the server's files.
         if job_url is not None and not job_url.startswith(("http://", "https://")):
             raise bad_request("job_url must start with http:// or https://.")
-        if cv is not None:
-            cv_tex, cv_name = read_cv(cv)
-        else:
-            saved = profile.active_cv()
-            if saved is None:
-                raise bad_request("No base CV yet: upload one to your profile first.")
-            cv_tex, cv_name = saved.tex, saved.filename
+        inputs = profile_inputs(
+            profile,
+            cv=read_cv(cv) if cv is not None else None,
+            facts=facts,
+            custom_prompt=custom_prompt,
+        )
         if job_file is not None:
             try:
                 job_text = file_to_text(job_file.filename or "job", job_file.file.read())
             except FetchError as error:
                 raise bad_request(str(error)) from error
 
-        inputs = RunInputs(
-            cv_tex=cv_tex,
-            cv_filename=cv_name,
-            facts=facts if facts is not None else facts_text(profile.list_facts()),
-            custom_prompt=(
-                custom_prompt if custom_prompt is not None else profile.get_profile().instructions
-            ),
-            job_source=job_url,
-            job_text=job_text,
-            fit_threshold=fit_threshold,
-        )
-        return RunCreated(id=manager.submit(inputs))
+        job = {"job_source": job_url, "job_text": job_text, "fit_threshold": fit_threshold}
+        return RunCreated(id=manager.submit(inputs.model_copy(update=job)))
 
     @app.get("/runs", tags=["runs"], summary="List past runs, newest first")
     def list_runs(limit: int = 50) -> list[RunSummary]:
@@ -345,6 +348,106 @@ def create_app(
         files = manager.export(run_id, Path(request.folder))
         return ExportResult(files=[str(path) for path in files])
 
+    # --- Inbox: jobs collected to be checked together -------------------------------------
+
+    def inbox_job_view(job_id: int) -> InboxJobView:
+        job = jobs.get(job_id)
+        return InboxJobView.of(job, jobs.store.runs_of([job]).get(job.run_id or 0))
+
+    @app.get("/inbox", tags=["inbox"], summary="The collected jobs, newest first")
+    def get_inbox() -> InboxView:
+        collected = jobs.store.list_jobs()
+        runs = jobs.store.runs_of(collected)
+        return InboxView(
+            jobs=[InboxJobView.of(job, runs.get(job.run_id or 0)) for job in collected],
+            fit_threshold=load_settings(data_folder).fit_threshold,
+        )
+
+    @app.post("/inbox", tags=["inbox"], summary="Add jobs", responses={400: ERROR})
+    def add_to_inbox(
+        links: Annotated[str | None, Form(description="Links, one per line")] = None,
+        text: Annotated[str | None, Form(description="One job's text")] = None,
+        files: Annotated[
+            list[UploadFile] | None, File(description="PDF, HTML or text files")
+        ] = None,
+    ) -> InboxAdded:
+        """Links are read in the background, free of charge; nothing is checked yet. A job
+        that can't be added is listed in `skipped` and doesn't stop the others."""
+        results: list[Added] = []
+        if links is not None:
+            results.append(jobs.add_links(links))
+        if text is not None:
+            results.append(jobs.add_text(text))
+        for file in files or []:
+            results.append(jobs.add_file(file.filename or "job", file.file.read()))
+        if not results:
+            raise bad_request("Give links, a text or files.")
+        return InboxAdded(
+            jobs=[InboxJobView.of(job) for added in results for job in added.jobs],
+            skipped=[
+                InboxSkipped(item=skipped.item, reason=skipped.reason)
+                for added in results
+                for skipped in added.skipped
+            ],
+        )
+
+    @app.post(
+        "/inbox/check",
+        status_code=status.HTTP_202_ACCEPTED,
+        tags=["inbox"],
+        summary="Check jobs' fit, and tailor the good ones",
+        responses={400: ERROR, 404: ERROR, 409: ERROR},
+    )
+    def check_inbox(request: InboxCheck) -> InboxView:
+        """Starts one run per job with the saved profile. Jobs scoring below the threshold
+        stop before any edits are written. If one job can't be checked, none is started."""
+        jobs.check(request.job_ids, request.fit_threshold, profile_inputs(profile))
+        update_settings(data_folder, fit_threshold=request.fit_threshold)
+        return get_inbox()
+
+    @app.get(
+        "/inbox/{job_id}/text",
+        tags=["inbox"],
+        summary="The text read for a job",
+        responses={404: ERROR},
+    )
+    def get_inbox_text(job_id: int) -> InboxText:
+        return InboxText.model_construct(text=jobs.get(job_id).text or "")
+
+    @app.put(
+        "/inbox/{job_id}/text",
+        tags=["inbox"],
+        summary="Give a job's text yourself",
+        responses={400: ERROR, 404: ERROR, 409: ERROR},
+    )
+    def put_inbox_text(job_id: int, update: InboxText) -> InboxJobView:
+        """For a site that couldn't be read. Your text is used as it is."""
+        if not update.text.strip():
+            raise bad_request("The job's text is empty.")
+        jobs.set_text(job_id, update.text)
+        return inbox_job_view(job_id)
+
+    @app.post(
+        "/inbox/{job_id}/retry",
+        status_code=status.HTTP_202_ACCEPTED,
+        tags=["inbox"],
+        summary="Read a job's link again",
+        responses={404: ERROR, 409: ERROR},
+    )
+    def retry_inbox_job(job_id: int) -> InboxJobView:
+        jobs.retry(job_id)
+        return inbox_job_view(job_id)
+
+    @app.delete(
+        "/inbox/{job_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["inbox"],
+        summary="Remove a job from the inbox (its run stays in the history)",
+        responses={404: ERROR},
+    )
+    def remove_inbox_job(job_id: int) -> None:
+        jobs.remove(job_id)
+
     def settings_view() -> SettingsView:
         key, source = resolve_api_key()
         return SettingsView(
@@ -361,7 +464,7 @@ def create_app(
         summary="Change the model and/or the API key",
         responses={400: ERROR, 503: ERROR},
     )
-    def update_settings(update: SettingsUpdate) -> SettingsView:
+    def put_settings(update: SettingsUpdate) -> SettingsView:
         """Change the model and/or the API key. A new key is checked with Anthropic first,
         and nothing is saved if it's rejected."""
         if update.api_key is not None:
@@ -371,7 +474,7 @@ def create_app(
             list_models(key, sdk_factory)  # raises if Anthropic rejects it
             save_api_key(key)
         if update.model is not None:
-            save_settings(data_folder, Settings(model=update.model.strip() or None))
+            update_settings(data_folder, model=update.model.strip() or None)
         return settings_view()
 
     @app.delete("/settings/api-key", tags=["settings"], summary="Remove the stored API key")
