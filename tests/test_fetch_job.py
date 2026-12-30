@@ -36,7 +36,7 @@ def test_url_extracts_main_text() -> None:
 
 
 def test_url_http_error() -> None:
-    with pytest.raises(FetchError, match="Could not download"):
+    with pytest.raises(FetchError, match="the site answered 404 Not Found"):
         fetch_job("https://jobs.example.com/missing", transport=serve(404, "Not found"))
 
 

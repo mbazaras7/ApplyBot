@@ -228,7 +228,7 @@ class RunManager:
         self.waiting: PriorityQueue[Work] = PriorityQueue()
         self.numbers = count()
         # Work queued or running in a previous process is gone: record it as failed.
-        self.store.mark_interrupted()
+        self.interrupted = self.store.mark_interrupted()
 
     def close(self) -> None:
         """Let the running work finish, but don't start what's still waiting.

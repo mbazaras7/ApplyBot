@@ -86,7 +86,7 @@ src/applybot/
 ├── llm/              Provider-neutral client + Anthropic implementation
 ├── tools/            fetch_job, extract_job, cv_index, analyse, generate_edits, validate, report
 ├── review/           The review request (diffs, blocks) and the CLI's review view
-├── service/          Runs (RunManager), settings, the keychain, the profile
+├── service/          Runs (RunManager), the job inbox (InboxManager), settings, the keychain, the profile
 ├── storage/          History and profile (SQLite via SQLModel), migrations, the data folder
 └── api/              The local HTTP API (FastAPI)
 frontend/             The desktop UI (React + TypeScript), built into frontend/dist
@@ -118,10 +118,15 @@ POST /runs  ──202 {id}──>  poll GET /runs/{id}  (queued → running: "An
 | `GET /runs/{id}/pdf`, `GET /runs/{id}/report` | The tailored PDF and report |
 | `POST /runs/{id}/export` | Write the PDF, `.tex` and report into a folder, named after the job, never overwriting |
 | `DELETE /runs/{id}` | Delete a run: its row, its saved state and its run folder (409 while it's still working) |
+| `GET /inbox`, `POST /inbox`, `DELETE /inbox/{id}` | The collected jobs with their run's status, score and gaps; add links, a text or files (what couldn't be added is listed with the reason); remove one (its run stays) |
+| `GET` / `PUT /inbox/{id}/text`, `POST /inbox/{id}/retry` | See the text that was read, give it yourself, or read the link again |
+| `POST /inbox/check` | Start a run for each of these jobs, with a fit threshold (409 if one can't be checked, and then none is started) |
 | `GET /profile`, `PUT /profile/cv`, `PUT /profile/instructions`, `/profile/facts` | The saved base CV, facts and instructions |
 | `GET` / `PUT /settings`, `DELETE /settings/api-key`, `GET /settings/models` | The model and the API key (checked with Anthropic before it's saved, never sent back), and the models the key can use |
 
 **No request waits for the LLM.** A `RunManager` runs the work on **one background thread** (on a small machine, two runs at once would compete for memory). Waiting work sits in a priority queue: the user's answers go before new runs, otherwise first come, first served. Each piece of work runs the graph to its next pause or to the end, recording each step it starts; clients poll. The review is read back from the checkpoint, so a run waiting for review survives the app closing. When the app closes, the running work finishes and the rest isn't started: a run with a waiting answer goes back to being paused, and queued new runs are marked failed on the next start (as is anything running during a crash).
+
+**The inbox collects first and spends later.** Adding a link only downloads it, on its own threads (up to 4 at once), so a slow site never holds up a run. A page is `ready` if it looks like a posting (long enough, with enough words such as "experience" and "requirement"); a sign-in page, a list of jobs or a refusal is `needs_text`, and the user can paste the text. Links are compared without their tracking parameters to spot duplicates. API calls start only with `POST /inbox/check`, which gives each job a normal run. After a restart, links still being read are read again, and jobs whose check was interrupted go back to `ready` rather than restarting, because that would spend money without a click.
 
 ---
 
@@ -166,7 +171,7 @@ In the user's data folder (`%LOCALAPPDATA%\ApplyBot` on Windows; `APPLYBOT_DATA_
 
 | File | Owner | Contents |
 |---|---|---|
-| `applybot.db` | ApplyBot (SQLModel) | `run`: one row per run (status, step, company, role, fit, the inputs, and the finished files: tailored `.tex`, **PDF bytes**, report, edits, validation, review). `cv`: base CVs, each stored once (found by a SHA-256 of its content). `fact`, `profile`: the user's facts and instructions |
+| `applybot.db` | ApplyBot (SQLModel) | `run`: one row per run (status, step, company, role, fit, the inputs, and the finished files: tailored `.tex`, **PDF bytes**, report, edits, validation, review). `cv`: base CVs, each stored once (found by a SHA-256 of its content). `fact`, `profile`: the user's facts and instructions. `inbox_job`: collected jobs and their text, each pointing at its run once checked |
 | `checkpoints.db` | LangGraph (`SqliteSaver`) | The graph state after every step, keyed by thread ID, so a paused review survives restarts |
 | `settings.json` | ApplyBot | The chosen model (nothing secret) |
 | `runs/` | ApplyBot | One folder per run made in the app (see below) |
