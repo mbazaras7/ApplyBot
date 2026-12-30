@@ -6,10 +6,10 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, Engine, inspect
+from sqlalchemy import Connection, Engine, delete, inspect
 from sqlmodel import Session, col, create_engine, select
 
-from applybot.storage.models import SUMMARY_COLUMNS, Run, RunStatus, RunSummary
+from applybot.storage.models import SUMMARY_COLUMNS, InboxJob, Run, RunStatus, RunSummary
 from applybot.storage.paths import HISTORY_DB, data_dir
 
 MIGRATIONS = Path(__file__).parent / "migrations"
@@ -70,11 +70,13 @@ class HistoryStore:
             session.commit()
 
     def delete_run(self, run_id: int) -> bool:
-        """Remove a run's row. True if there was one. (Its CV stays: other runs share it.)"""
+        """Remove a run's row, and the inbox job it was checking. True if there was one.
+        (Its CV stays: other runs share it.)"""
         with self.session() as session:
             run = session.get(Run, run_id)
             if run is None:
                 return False
+            session.execute(delete(InboxJob).where(col(InboxJob.run_id) == run_id))
             session.delete(run)
             session.commit()
             return True

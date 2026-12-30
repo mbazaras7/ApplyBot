@@ -1,4 +1,4 @@
-"""The run history table. SQLModel classes are Pydantic models that are also SQL tables."""
+"""The database tables. SQLModel classes are Pydantic models that are also SQL tables."""
 
 from datetime import datetime
 from enum import StrEnum
@@ -111,6 +111,32 @@ class Run(SQLModel, table=True):
     report_md: str | None = None
     original_pages: int | None = None
     tailored_pages: int | None = None
+
+
+class InboxState(StrEnum):
+    reading = "reading"  # its link is being downloaded
+    ready = "ready"  # its text is known, so its fit can be checked
+    needs_text = "needs_text"  # the link couldn't be read; see `error`
+
+
+class InboxJob(SQLModel, table=True):
+    """A job the user collected, to be checked when they choose.
+
+    Its status, company and score aren't here: they come from its run.
+    """
+
+    __tablename__ = "inbox_job"
+
+    id: int | None = Field(default=None, primary_key=True)
+    added_at: datetime
+    url: str | None = None
+    url_key: str | None = Field(default=None, unique=True)  # the cleaned link, for duplicates
+    filename: str | None = None
+    text: str | None = None
+    text_sha256: str | None = None  # for duplicates
+    state: InboxState
+    error: str | None = None
+    run_id: int | None = Field(default=None, foreign_key="run.id", index=True)
 
 
 class RunSummary(SQLModel):

@@ -33,7 +33,7 @@ INSERT INTO run VALUES (
 """
 
 
-HEAD = "0004"
+HEAD = "0005"
 
 
 def version(db: Path) -> str:
