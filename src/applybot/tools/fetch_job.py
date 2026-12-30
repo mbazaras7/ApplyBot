@@ -42,6 +42,9 @@ def fetch_text(url: str, transport: httpx.BaseTransport | None = None) -> str:
         ) as client:
             response = client.get(url)
             response.raise_for_status()
+    except httpx.HTTPStatusError as error:
+        answer = f"{error.response.status_code} {error.response.reason_phrase}".strip()
+        raise FetchError(f"Could not download {url}: the site answered {answer}.") from error
     except httpx.HTTPError as error:
         raise FetchError(f"Could not download {url}: {error}") from error
     return html_to_text(response.text)
