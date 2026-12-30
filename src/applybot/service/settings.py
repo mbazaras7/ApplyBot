@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 import anthropic
 from dotenv import load_dotenv
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from applybot.llm.client import AnthropicClient, LLMConfigError
 from applybot.service.keychain import load_api_key
@@ -29,6 +29,8 @@ class Settings(BaseModel):
     """What's kept in settings.json. Nothing secret: the key lives in the keychain."""
 
     model: str | None = None
+    # The inbox's fit threshold, as last used. Good fits scored 58-83 in calibration.
+    fit_threshold: int = Field(default=55, ge=0, le=100)
 
 
 class ModelChoice(BaseModel):
@@ -60,6 +62,11 @@ def save_settings(folder: Path, settings: Settings) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     text = json.dumps(settings.model_dump(), indent=2)
     (folder / SETTINGS_FILE).write_text(text, encoding="utf-8")
+
+
+def update_settings(folder: Path, **fields: Any) -> None:
+    """Change some settings and keep the others."""
+    save_settings(folder, load_settings(folder).model_copy(update=fields))
 
 
 def resolve_api_key() -> tuple[str | None, KeySource | None]:

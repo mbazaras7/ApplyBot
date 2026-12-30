@@ -20,6 +20,7 @@ from applybot.service.settings import (
     resolve_api_key,
     resolve_model,
     save_settings,
+    update_settings,
 )
 
 REQUEST = httpx2.Request("GET", "https://api.anthropic.com/v1/models")
@@ -109,3 +110,9 @@ def test_rejected_key() -> None:
 def test_anthropic_unreachable() -> None:
     with pytest.raises(AnthropicUnreachableError):
         list_models("sk-any", FakeSdk(anthropic.APIConnectionError(request=REQUEST)))
+
+
+def test_updating_one_setting_keeps_the_others(tmp_path: Path) -> None:
+    update_settings(tmp_path, fit_threshold=70)
+    update_settings(tmp_path, model="claude-saved")
+    assert load_settings(tmp_path) == Settings(model="claude-saved", fit_threshold=70)
